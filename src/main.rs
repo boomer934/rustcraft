@@ -10,6 +10,7 @@ mod player;
 mod raycast;
 mod inventory;
 mod survival;
+mod mob;
 
 use chunk::{BlockType, CHUNK_SIZE};
 use mesher::{block_color, mesh_chunk, Mesh, Vertex};
@@ -20,6 +21,7 @@ use renderer::Renderer;
 use camera::Camera;
 use player::Player;
 use raycast::raycast_voxel;
+use mob::{Mob, MobKind, Rng};
 use winit::{
     application::ApplicationHandler,
     event::{MouseScrollDelta, WindowEvent},
@@ -55,6 +57,8 @@ struct App {
     keys_pressed: std::collections::HashSet<PhysicalKey>,
     world_time: f32,
     spawn: glam::Vec3,
+    mobs: Vec<Mob>,
+    rng: Rng,
 }
 
 // Ciclo giorno/notte: durata un giorno completo in secondi
@@ -78,6 +82,8 @@ impl App {
             keys_pressed: std::collections::HashSet::new(),
             world_time: 0.0,
             spawn: glam::Vec3::new(8.0, 5.0, 8.0),
+            mobs: Vec::new(),
+            rng: Rng::new(12345),
         }
     }
 
@@ -236,6 +242,71 @@ impl App {
 
         // Genera chunk attorno al player se necessario
         self.world.ensure_loaded(self.player.position.x, self.player.position.z, 2);
+
+        // Mobs: despawn se lontano o nel vuoto, spawn vicino, update AI
+        let pp = self.player.position;
+        self.mobs.retain(|m| m.position.distance(pp) < 48.0 && m.position.y > -20.0);
+        if self.mobs.len() < 8 && self.rng.next_f32() < 0.1 {
+            let angle = self.rng.next_f32() * std::f32::consts::TAU;
+            let dist = 6.0 + self.rng.next_f32() * 20.0;
+            let x = pp.x + angle.cos() * dist;
+            let z = pp.z + angle.sin() * dist;
+            let cx = (x / CHUNK_SIZE as f32).floor() as i32;
+            let cz = (z / CHUNK_SIZE as f32).floor() as i32;
+            if self.world.get(cx, cz).is_some() {
+                let surf = self.world.surface_height(x, z);
+                let pos = glam::Vec3::new(x, surf as f32 + 1.0, z);
+                self.mobs.push(Mob::new(MobKind::Pig, pos, &mut self.rng));
+            }
+        }
+        for m in &mut self.mobs {
+            m.update(&self.world, dt, &mut self.rng);
+        }
+    }
+
+    // Mesh dei mob come cubi (pos = piedi, estensione = size), ombra per faccia
+    fn build_mobs_mesh(&self) -> Mesh {
+        let mut vertices: Vec<Vertex> = Vec::new();
+        let mut indices: Vec<u32> = Vec::new();
+        let mut n = 0u32;
+
+        for mob in &self.mobs {
+            let p = mob.position;
+            let s = mob.kind.size();
+            let c = mob.kind.color();
+            // 8 vertici del cubo: 0=(0,0,0) 1=(1,0,0) 2=(0,1,0) 3=(1,1,0) 4=(0,0,1) 5=(1,0,1) 6=(0,1,1) 7=(1,1,1)
+            let v = [
+                [p.x, p.y, p.z],
+                [p.x + s.x, p.y, p.z],
+                [p.x, p.y + s.y, p.z],
+                [p.x + s.x, p.y + s.y, p.z],
+                [p.x, p.y, p.z + s.z],
+                [p.x + s.x, p.y, p.z + s.z],
+                [p.x, p.y + s.y, p.z + s.z],
+                [p.x + s.x, p.y + s.y, p.z + s.z],
+            ];
+            // Facce CCW dall'esterno + ombra: +X, -X, +Y, -Y, +Z, -Z
+            let faces: [([usize; 4], f32); 6] = [
+                ([1, 3, 7, 5], 0.80),
+                ([0, 4, 6, 2], 0.80),
+                ([2, 6, 7, 3], 1.00),
+                ([0, 1, 5, 4], 0.55),
+                ([4, 5, 7, 6], 0.70),
+                ([0, 2, 3, 1], 0.70),
+            ];
+            for (face, shade) in faces {
+                for &vi in &face {
+                    vertices.push(Vertex {
+                        position: v[vi],
+                        color: [c[0] * shade, c[1] * shade, c[2] * shade],
+                    });
+                }
+                indices.extend_from_slice(&[n, n + 1, n + 2, n, n + 2, n + 3]);
+                n += 4;
+            }
+        }
+
+        Mesh { vertices, indices }
     }
 }
 
@@ -293,6 +364,12 @@ impl ApplicationHandler for App {
                 });
                 if let (Some(renderer), Some(hud)) = (&mut self.renderer, hud) {
                     renderer.upload_hud(&hud);
+                }
+
+                // Mob: mesh cubi ogni frame (buffer sostituiti)
+                let mob_mesh = self.build_mobs_mesh();
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.upload_mob_mesh(&mob_mesh);
                 }
 
                 if let (Some(renderer), Some(depth_view), Some(window)) = (&mut self.renderer, &self.depth_view, &self.window) {

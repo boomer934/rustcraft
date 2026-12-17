@@ -36,6 +36,10 @@ pub struct Renderer {
     pub hud_vertex_buffer: Option<wgpu::Buffer>,
     pub hud_index_buffer: Option<wgpu::Buffer>,
     pub hud_index_count: u32,
+    // Mob: cubi nel mondo, drawn con la pipeline principale (camera + depth)
+    pub mob_vertex_buffer: Option<wgpu::Buffer>,
+    pub mob_index_buffer: Option<wgpu::Buffer>,
+    pub mob_index_count: u32,
 }
 
 impl Renderer {
@@ -255,6 +259,9 @@ impl Renderer {
             hud_vertex_buffer: None,
             hud_index_buffer: None,
             hud_index_count: 0,
+            mob_vertex_buffer: None,
+            mob_index_buffer: None,
+            mob_index_count: 0,
         }
     }
 
@@ -349,6 +356,45 @@ impl Renderer {
         self.hud_index_count = mesh.indices.len() as u32;
     }
 
+    // Upload del mesh mob (cubi nel mondo): sostituisce i buffer precedenti ogni frame
+    pub fn upload_mob_mesh(&mut self, mesh: &Mesh) {
+        if mesh.vertices.is_empty() {
+            self.mob_vertex_buffer = None;
+            self.mob_index_buffer = None;
+            self.mob_index_count = 0;
+            return;
+        }
+
+        let gpu_vertices: Vec<GpuVertex> = mesh
+            .vertices
+            .iter()
+            .map(|v| GpuVertex {
+                position: v.position,
+                color: v.color,
+            })
+            .collect();
+
+        self.mob_vertex_buffer = Some(
+            self.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("mob_vertex_buffer"),
+                    contents: bytemuck::cast_slice(&gpu_vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+        );
+
+        self.mob_index_buffer = Some(
+            self.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("mob_index_buffer"),
+                    contents: bytemuck::cast_slice(&mesh.indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                }),
+        );
+
+        self.mob_index_count = mesh.indices.len() as u32;
+    }
+
     pub fn create_depth_texture(&self) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("depth_texture"),
@@ -423,6 +469,15 @@ impl Renderer {
                 rpass.set_vertex_buffer(0, self.vertex_buffers[i].slice(..));
                 rpass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                 rpass.draw_indexed(0..self.index_counts[i], 0, 0..1);
+            }
+
+            // Mob: cubi nel mondo con la pipeline principale (camera uniform + depth)
+            if let (Some(vb), Some(ib)) = (&self.mob_vertex_buffer, &self.mob_index_buffer) {
+                rpass.set_pipeline(&self.render_pipeline);
+                rpass.set_bind_group(0, &self.camera_bind_group, &[]);
+                rpass.set_vertex_buffer(0, vb.slice(..));
+                rpass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                rpass.draw_indexed(0..self.mob_index_count, 0, 0..1);
             }
 
             // HUD (hotbar) sopra al mondo, senza depth test

@@ -20,6 +20,45 @@ impl World {
         }
     }
 
+    // Voxel solido in coordinate mondo (fuori dai chunk: false)
+    pub fn is_solid(&self, x: f32, y: f32, z: f32) -> bool {
+        if y < 0.0 {
+            return false;
+        }
+        let cx = (x / CHUNK_SIZE as f32).floor() as i32;
+        let cz = (z / CHUNK_SIZE as f32).floor() as i32;
+        if let Some(chunk) = self.get(cx, cz) {
+            let lx = (x - cx as f32 * CHUNK_SIZE as f32) as usize;
+            let ly = y as usize;
+            let lz = (z - cz as f32 * CHUNK_SIZE as f32) as usize;
+            if lx < CHUNK_SIZE && ly < CHUNK_SIZE && lz < CHUNK_SIZE {
+                return chunk.get(lx, ly, lz) != BlockType::Air;
+            }
+        }
+        false
+    }
+
+    // L'AABB [pos, pos+size] attraversa un blocco solido?
+    pub fn is_solid_box(&self, pos: glam::Vec3, size: glam::Vec3) -> bool {
+        let max = pos + size;
+        let x0 = pos.x.floor() as i32;
+        let x1 = (max.x - 0.001).floor() as i32;
+        let y0 = pos.y.floor() as i32;
+        let y1 = (max.y - 0.001).floor() as i32;
+        let z0 = pos.z.floor() as i32;
+        let z1 = (max.z - 0.001).floor() as i32;
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                for z in z0..=z1 {
+                    if self.is_solid(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     // Altezza del terreno in coordinate mondo (due ottave: collane + dettagli)
     fn terrain_height(&self, wx: i32, wz: i32) -> i32 {
         let h = self.simplex.get([wx as f64 / 64.0, wz as f64 / 64.0]) * 8.0
