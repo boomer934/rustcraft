@@ -7,7 +7,7 @@
 - Stack: winit 0.30 + wgpu 22 + glam + noise + serde/bincode + rodio + image
 
 ## Ultimo aggiornamento
-- 2026-12-17: fase 4C performance (re-mesh selettivo chunk dirty, buffer GPU keyed per chunk, unload chunk lontani con reseed luce)
+- 2026-12-17: fase 4D build release (opt-level 3 + LTO, exe ~7.7 MB, test e smoke OK in release)
 
 ## Fasi completate
 - Fase 0: setup, piano, memoria, skeleton, push GitHub
@@ -17,9 +17,10 @@
 - Fase 4A: salvataggio/caricamento mondo (bincode slot singolo + autosave)
 - Fase 4B: menu completo (main/pausa, bottoni con hover, font pixel, modalita creativa/sopravvivenza)
 - Fase 4C: performance tuning (re-mesh selettivo chunk dirty, buffer GPU keyed, unload chunk + reseed luce alla generazione)
+- Fase 4D: build release (opt-level 3 + LTO, exe ~7.7 MB; cargo test --release 16/16; smoke run release OK)
 
 ## Prossima fase
-- Fase 4 residue: build release + test; meshing su thread rinviato (opzionale)
+- Fasi 0-4 completate; restano item rinviati/opzionali: meshing su thread, schermata opzioni, multi-slot di salvataggio, modalita nel salvataggio, ambient sound; o le feature tracklist non fatte (crafting, furnace, biomi/caverne, fluidi)
 
 ## Note tecniche
 - wgpu 22: Surface<'static> via transmute; depth_write_enabled/depth_compare sono valori plain; request_device(descriptor, None)

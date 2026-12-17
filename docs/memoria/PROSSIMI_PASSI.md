@@ -11,7 +11,7 @@
 - [x] Menu completo (main/pausa/selezione mondo/creazione) — opzioni e multi-slot rinviati
 - [x] Salvataggio/caricamento mondo (bincode per chunk, autosave 30 s, load all'avvio)
 - [x] Performance: re-mesh selettivo chunk dirty, buffer GPU keyed, unload distance (4C) — meshing su thread rinviato (opzionale)
-- [ ] Build release + test
+- [x] Build release + test (opt-level 3 + LTO; exe ~7.7 MB; cargo test --release 16/16; smoke release OK)
 
 ## Blocker
 - Nessuno

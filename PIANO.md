@@ -65,7 +65,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - [x] Menu completo (main/pausa/opzioni/mondi) — main/pausa/creazione/continua done (4B); opzioni e multi-slot rinviati
 - [x] Salvataggio mondo robusto (bincode: autosave 30 s, save su chiusura, load all'avvio, version check)
 - [x] Performance tuning (re-mesh selettivo chunk dirty, buffer GPU keyed per chunk, unload chunk lontani) — meshing su thread rinviato (opzionale)
-- [ ] Build release + test
+- [x] Build release + test (opt-level 3 + LTO; exe ~7.7 MB; cargo test --release 16/16; smoke run release 8s OK)
 
 ## Convenzioni
 - Un task = un commit. Messaggio: `feat:`, `fix:`, `refactor:`, `docs:`.
@@ -79,5 +79,5 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - Decisioni su sicurezza/auth/deploy → solo agente principale.
 
 ## Prossimi passi
-1. Fase 4C completata (performance: re-mesh selettivo, buffer keyed, unload chunk): prossimo task build release + test
-2. Opzionale/rinviato: meshing su thread, schermata opzioni, multi-slot di salvataggio, modalita nel salvataggio (ora "Continua" riparte in sopravvivenza)
+1. Fasi 0-4 completate (incluse 4C performance e 4D build release): prossimo task = feature rimaste (crafting grid, furnace, biomi/caverne, fluidi) o item rinviati
+2. Opzionale/rinviato: meshing su thread, schermata opzioni, multi-slot di salvataggio, modalita nel salvataggio (ora "Continua" riparte in sopravvivenza), ambient sound
