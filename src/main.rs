@@ -54,6 +54,7 @@ struct App {
     last_time: std::time::Instant,
     keys_pressed: std::collections::HashSet<PhysicalKey>,
     world_time: f32,
+    spawn: glam::Vec3,
 }
 
 // Ciclo giorno/notte: durata un giorno completo in secondi
@@ -76,6 +77,7 @@ impl App {
             last_time: std::time::Instant::now(),
             keys_pressed: std::collections::HashSet::new(),
             world_time: 0.0,
+            spawn: glam::Vec3::new(8.0, 5.0, 8.0),
         }
     }
 
@@ -179,7 +181,7 @@ impl App {
         if self.survival.dead {
             if self.keys_pressed.contains(&PhysicalKey::Code(KeyCode::KeyR)) {
                 self.survival.respawn();
-                self.player.position = glam::Vec3::new(8.0, 5.0, 8.0);
+                self.player.position = self.spawn;
                 self.player.velocity = glam::Vec3::ZERO;
             }
             self.camera.position = self.player.position + glam::Vec3::Y * 1.6;
@@ -254,8 +256,11 @@ impl ApplicationHandler for App {
             self.window = Some(window);
             self.recreate_depth();
 
-            // Genera mondo flat di test
+            // Genera mondo collinare e spawn sulla superficie
             self.world.ensure_loaded(0.0, 0.0, 2);
+            let surf = self.world.surface_height(8.0, 8.0);
+            self.spawn = glam::Vec3::new(8.0, surf as f32 + 1.0, 8.0);
+            self.player.position = self.spawn;
 
             // Mesha e uploada chunks
             if let Some(renderer) = &mut self.renderer {
