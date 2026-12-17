@@ -11,12 +11,20 @@ struct GpuVertex {
     color: [f32; 3],
 }
 
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+struct CameraUniform {
+    vp_matrix: [[f32; 4]; 4],
+}
+
 pub struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub surface: wgpu::Surface<'static>,
     pub config: wgpu::SurfaceConfiguration,
     pub render_pipeline: wgpu::RenderPipeline,
+    pub camera_buffer: wgpu::Buffer,
+    pub camera_bind_group: wgpu::BindGroup,
     pub vertex_buffers: Vec<wgpu::Buffer>,
     pub index_buffers: Vec<wgpu::Buffer>,
     pub index_counts: Vec<u32>,
@@ -89,9 +97,44 @@ impl Renderer {
                 push_constant_ranges: &[],
             });
 
+        // Uniform buffer per camera matrix
+        let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("camera_buffer"),
+            size: std::mem::size_of::<CameraUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("camera_bind_group_layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("camera_bind_group"),
+            layout: &bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: camera_buffer.as_entire_binding(),
+            }],
+        });
+
         let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("render_pipeline"),
-            layout: Some(&render_pipeline_layout),
+            layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("render_pipeline_layout"),
+                bind_group_layouts: &[&bind_group_layout],
+                push_constant_ranges: &[],
+            })),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: "vs_main",
@@ -147,6 +190,8 @@ impl Renderer {
             surface,
             config,
             render_pipeline,
+            camera_buffer,
+            camera_bind_group: bind_group,
             vertex_buffers: Vec::new(),
             index_buffers: Vec::new(),
             index_counts: Vec::new(),
@@ -215,6 +260,13 @@ impl Renderer {
         })
     }
 
+    pub fn update_camera(&self, vp_matrix: glam::Mat4) {
+        let camera_uniform = CameraUniform {
+            vp_matrix: vp_matrix.to_cols_array_2d(),
+        };
+        self.queue.write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&[camera_uniform]));
+    }
+
     pub fn render(&mut self, depth_texture: &wgpu::Texture, depth_view: &wgpu::TextureView) {
         let output = self.surface.get_current_texture().unwrap();
         let view = output
@@ -256,6 +308,7 @@ impl Renderer {
             });
 
             rpass.set_pipeline(&self.render_pipeline);
+            rpass.set_bind_group(0, &self.camera_bind_group, &[]);
 
             for (i, ib) in self.index_buffers.iter().enumerate() {
                 rpass.set_vertex_buffer(0, self.vertex_buffers[i].slice(..));
