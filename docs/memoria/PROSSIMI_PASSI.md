@@ -9,7 +9,7 @@
 
 ## Fase 4 - Polish
 - [ ] Menu completo (main/pausa/opzioni/selezione mondo/creazione)
-- [ ] Salvataggio/caricamento mondo (bincode per chunk)
+- [x] Salvataggio/caricamento mondo (bincode per chunk, autosave 30 s, load all'avvio)
 - [ ] Performance: meshing su thread, chunk cache, unload distance
 - [ ] Build release + test
 

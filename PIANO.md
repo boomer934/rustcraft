@@ -63,7 +63,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 
 ### Fase 4 — Polish e release
 - [ ] Menu completo (main/pausa/opzioni/mondi)
-- [ ] Salvataggio mondo robusto
+- [x] Salvataggio mondo robusto (bincode: autosave 30 s, save su chiusura, load all'avvio, version check)
 - [ ] Performance tuning (meshing thread, chunk cache)
 - [ ] Build release + test
 
@@ -79,5 +79,5 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - Decisioni su sicurezza/auth/deploy → solo agente principale.
 
 ## Prossimi passi
-1. Fase 3 completata: si passa alla Fase 4
-2. Fase 4: menu completo, salvataggio mondo (bincode), performance tuning, build release
+1. Fase 4A completata (salvataggio/caricamento): prossimo task menu completo (main/pausa/opzioni/mondi)
+2. Poi Fase 4: performance tuning (meshing su thread, chunk unload, cleanup selettivo buffer), build release

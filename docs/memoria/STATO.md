@@ -4,19 +4,20 @@
 - **Fase 0, 1, 2 (parziale) completate** ✅
 - Repo: https://github.com/boomer934/rustcraft
 - Language: Rust 1.97
-- Stack: winit 0.30 + wgpu 22 + glam + serde + noise + image
+- Stack: winit 0.30 + wgpu 22 + glam + noise + serde/bincode + rodio + image
 
 ## Ultimo aggiornamento
-- 2026-12-17: fase 3G block light + torce (propagazione BFS, refresh zona, facce confine mesher)
+- 2026-12-17: fase 4A salvataggio/caricamento mondo (bincode, autosave 30 s, load all'avvio)
 
 ## Fasi completate
 - Fase 0: setup, piano, memoria, skeleton, push GitHub
 - Fase 1: chunk storage, mesher face-culling, world HashMap, renderer wgpu, camera FPS, fisica player
 - Fase 2: raycast DDA, mouse look, break/place blocchi, hotbar + HUD
 - Fase 3 completata: sopravvivenza, giorno/notte, sky light, block light/torce, terreno noise, mobs base, drop/interazione, sound
+- Fase 4A: salvataggio/caricamento mondo (bincode slot singolo + autosave)
 
 ## Prossima fase
-- Fase 4: menu completo, salvataggio mondo (bincode), performance tuning, build release
+- Fase 4 residue: menu completo (main/pausa/opzioni/mondi), performance tuning, build release
 
 ## Note tecniche
 - wgpu 22: Surface<'static> via transmute; depth_write_enabled/depth_compare sono valori plain; request_device(descriptor, None)
@@ -25,3 +26,4 @@
 - remesh_all() dopo ogni modifica mondo: lento ma funziona (TODO: cleanup selettivo buffer)
 - rodio 0.23: niente piu OutputStream/Sink; DeviceSinkBuilder::open_default_sink() + Player::connect_new(&sink.mixer()) + append + detach(); SamplesBuffer::new richiede NonZero<u16>/NonZero<u32>
 - Block light: array per chunk (0-15); torcia emette 14; refresh dopo modifica = clear cube +-15 + reseed torce entro 28 (15+13); mesher usa world per le facce ai confini
+- Salvataggio: bincode, slot singolo saves/world.rustcraft (gitignored); SaveData.version per migrazioni; chunk flat (blocks/light u8); autosave 30 s + CloseRequested
