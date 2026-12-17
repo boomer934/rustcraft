@@ -26,6 +26,7 @@ Scopo: clone di Minecraft in Rust (winit + wgpu) con modalita creativa/sopravviv
 - Chunk dinamici: si generano fino a Chebyshev 2 dal player, si scaricano oltre 4 (`unload_far`, histeresi); alla generazione di chunk nuovi si risemina tutta la block light (`reseed_all_torches`: azzera i chunk + ri-propaga le torce) perche' la luce attraversi i confini
 - Alberi: `generate_terrain` scandisce le colonne del chunk con margine 2 (la chiome si estende a 2 voxel), cosi' un albero radicato nel chunk vicino scrive anche le sue foglie dentro questo chunk; la densita' e' simplex con offset su coordinate mondo (deterministico)
 - Crafting UI: E apre griglia 2x2, right-click su CraftingTable apre 3x3; la griglia aperta congela player (niente WASD/volo) e i click non interagiscono col mondo; layout crafting_layout(w,h,size) condiviso da disegno e hit-test (stessi rect per slot); chiusura (E/Esc) restituisce griglia+item in mano all'inventario (drop ai piedi se pieno); Esc chiude prima di pausare; right-click sul banco apre la griglia invece di mangiare/posare
+- Biomi/caverne: biome_at(wx,wz) = simplex offset (scale 80, soglia 0.25) -> Desert = superficie Sand + 3 layer Sand, nessun albero; is_cave(wx,wy,wz) = simplex 3D (scale 20, soglia 0.45) scavata solo in 1..h (superficie e y=0 sempre solidi: spawn sicuro); Item::Sand = id save 10 (in coda: save vecchi restano validi, niente bump version)
 
 ## Trappole note
 - wgpu 22: Surface<'static> via transmute; depth_write_enabled/depth_compare sono valori plain; request_device(descriptor, None)

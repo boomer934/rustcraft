@@ -17,7 +17,7 @@
 - [x] Alberi nel world generation (tronco + chiome, densita' noise, border-safe) — 5A
 - [x] Crafting grid (2x2/3x3) + recipes — 5B (logica shaped) + 5C (UI slot/output)
 - [ ] Furnace base
-- [ ] Biomi/caverne
+- [x] Biomi/caverne — 5D (desert/prateria + caverne noise 3D)
 - [ ] Fluidi (acqua/lava, flow simulato)
 
 ## Blocker

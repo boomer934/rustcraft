@@ -7,7 +7,7 @@
 - Stack: winit 0.30 + wgpu 22 + glam + noise + serde/bincode + rodio + image
 
 ## Ultimo aggiornamento
-- 2026-12-17: fase 5C crafting UI (griglia 2x2 con E, 3x3 col banco da lavoro, slot col mouse, output recipe); 5B recipes shaped
+- 2026-12-17: fase 5D biomi (desert/prateria) + caverne noise 3D nel terrain
 
 ## Fasi completate
 - Fase 0: setup, piano, memoria, skeleton, push GitHub
@@ -21,9 +21,10 @@
 - Fase 5A: alberi nel world generation (BlockType::Leaves, tronco h+1..h+3, chiome 5x5/3x3, margine 2 border-safe, deterministici)
 - Fase 5B: crafting recipes shaped (src/crafting.rs: Recipe/RECIPES/match_recipe con bounding box; item Planks/Stick/CraftingTable + blocchi Planks=7/CraftingTable=8)
 - Fase 5C: crafting UI (griglia 2x2 con E, 3x3 col banco da lavoro, slot mouse prendi/metti/scambia, output recipe, item in mano al cursore, chiusura con E/Esc restituisce gli item)
+- Fase 5D: biomi + caverne (Biome::Plains/Desert da noise 2D offset; BlockType::Sand id 9 + Item::Sand; scavo caverne noise 3D nel sottosuolo, superficie sempre intatta)
 
 ## Prossima fase
-- Fasi 0-4 completate + 5A alberi + 5B/5C crafting; restano item rinviati/opzionali: meshing su thread, schermata opzioni, multi-slot di salvataggio, modalita nel salvataggio, ambient sound; o le feature tracklist non fatte (furnace, biomi/caverne, fluidi)
+- Fasi 0-4 completate + 5A alberi + 5B/5C crafting + 5D biomi/caverne; restano item rinviati/opzionali: meshing su thread, schermata opzioni, multi-slot di salvataggio, modalita nel salvataggio, ambient sound; o le feature tracklist non fatte (furnace, fluidi)
 
 ## Note tecniche
 - wgpu 22: Surface<'static> via transmute; depth_write_enabled/depth_compare sono valori plain; request_device(descriptor, None)
@@ -37,3 +38,4 @@
 - Menu: scena MainMenu/Playing/Paused; avvio sempre dal menu (il mondo si crea/carica dai bottoni); font pixel 5x7 in src/ui.rs (tabella bit, quad per run); la modalita non e' salvata → "Continua" riparte in sopravvivenza; CloseRequested salva solo fuori dal menu
 - Alberi: generati in generate_terrain scandendo le colonne del chunk con margine 2 (la chiome si estende a 2 voxel) cosi' gli alberi radicati nel chunk vicino scrivano anche dentro questo chunk; densita' = simplex con offset su coordinate mondo; tronco Wood h+1..h+3, chiome Leaves 5x5 a h+3..h+4 e 3x3 a h+5; h solo 3..10 per stare in 0..16; le foglie non dropano
 - Crafting UI: stato CraftingUi{open,size,grid[9],held} in main.rs; layout crafting_layout(w,h,size) condiviso da disegno (push_crafting_mesh) e click (crafting_click); griglia row-major size*size; slot_merge gestisce prendi/metti/scambia/mixa (left tutto, right 1 item); take_craft_output consuma 1 per cella solo se inventory.add riesce; chiusura (E/Esc) restituisce grid+held all'inventario (drop ai piedi se pieno); con griglia aperta niente WASD/volo e i click non interagiscono col mondo; right-click sul banco apre 3x3 invece di mangiare/posare
+- Biomi/caverne: biome_at(wx,wz) = simplex offset (scale 80, soglia 0.25) -> Desert = superficie Sand + 3 layer Sand, nessun albero; is_cave(wx,wy,wz) = simplex 3D (scale 20, soglia 0.45) scavata solo in 1..h (superficie e y=0 mai scavate: spawn sicuro); id save Item::Sand = 10 (aggiunto in coda: save vecchi restano validi)

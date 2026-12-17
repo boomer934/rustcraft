@@ -18,7 +18,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - **Creativa:** volo, infinito blocchi, nessun danno, inv editing
 
 ## Features principali (tracklist)
-- [ ] Generazione mondo (chunk 16³, biomi, altura, caverne) — altura con noise + alberi done (5A), biomi/caverne pending
+- [ ] Generazione mondo (chunk 16³, biomi, altura, caverne) — altura con noise + alberi (5A) + biomi/caverne (5D) done; ocean/liquidi pending
 - [x] Rendering chunk con meshing greedy (culling facce nascoste)
 - [x] Rendering chunk dinamici (carica in radius; unload chunk lontani done 4C)
 - [x] Giocatore: movimento, gravità, collisioni AABB, camera FPS
@@ -71,7 +71,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - [x] Alberi nel world generation (tronco + chiome, densita' noise, border-safe) — 5A
 - [x] Crafting grid (2x2/3x3) + recipes — 5B (logica recipe) + 5C (UI: E 2x2, banco 3x3, slot mouse, output)
 - [ ] Furnace base
-- [ ] Biomi/caverne
+- [x] Biomi/caverne — 5D (desert/prateria + caverne noise 3D)
 - [ ] Fluidi (acqua/lava, flow simulato)
 
 ## Convenzioni
@@ -86,5 +86,5 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - Decisioni su sicurezza/auth/deploy → solo agente principale.
 
 ## Prossimi passi
-1. Fasi 0-4 completate + 5A alberi + 5B/5C crafting (recipes + UI): prossimo task = furnace base, biomi/caverne, fluidi o item rinviati
+1. Fasi 0-4 completate + 5A alberi + 5B/5C crafting + 5D biomi/caverne: prossimo task = furnace base o fluidi (acqua/lava)
 2. Opzionale/rinviato: meshing su thread, schermata opzioni, multi-slot di salvataggio, modalita nel salvataggio (ora "Continua" riparte in sopravvivenza), ambient sound
