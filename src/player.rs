@@ -8,6 +8,8 @@ pub struct Player {
     pub position: Vec3,
     pub velocity: Vec3,
     pub on_ground: bool,
+    // Volo creativo: nessuna gravita, la vy e' gestita dall'esterno (spazio/shift)
+    pub fly: bool,
 }
 
 impl Player {
@@ -16,13 +18,16 @@ impl Player {
             position: Vec3::new(8.0, 5.0, 8.0),
             velocity: Vec3::ZERO,
             on_ground: false,
+            fly: false,
         }
     }
 
     // Ritorna la velocita di impatto (negativa) se si atterra su un blocco, altrimenti None
     pub fn update(&mut self, world: &World, dt: f32) -> Option<f32> {
-        // Gravita
-        self.velocity.y -= 9.81 * dt;
+        // Gravita (disattivata in volo creativo)
+        if !self.fly {
+            self.velocity.y -= 9.81 * dt;
+        }
 
         // Applica velocità
         let new_pos = self.position + self.velocity * dt;

@@ -1,5 +1,5 @@
 // RustCraft - Minecraft-like in Rust
-// Fase 2: camera FPS, movimento, collisioni
+// Fase 4B: menu completo (main/pausa) + modalita sopravvivenza/creativa
 
 mod chunk;
 mod mesher;
@@ -14,6 +14,7 @@ mod mob;
 mod drops;
 mod sound;
 mod save;
+mod ui;
 
 use chunk::{BlockType, CHUNK_SIZE};
 use mesher::{block_color, mesh_chunk, Mesh, Vertex};
@@ -38,12 +39,27 @@ use winit::window::WindowAttributes;
 use pollster::block_on;
 
 fn main() {
-    println!("RustCraft v0.1.0 - Fase 4: salvataggio/caricamento mondo");
+    println!("RustCraft v0.1.0 - Fase 4B: menu e modalita di gioco");
 
     let event_loop = EventLoop::new().unwrap();
     let mut app = App::new();
 
     event_loop.run_app(&mut app).unwrap();
+}
+
+// Scena corrente: si parte dal menu principale
+#[derive(PartialEq, Clone, Copy, Debug)]
+enum Scene {
+    MainMenu,
+    Playing,
+    Paused,
+}
+
+// Modalita di gioco: sopravvivenza (fame/danni) o creativa (volo, nessun danno)
+#[derive(PartialEq, Clone, Copy)]
+enum Mode {
+    Survival,
+    Creative,
 }
 
 struct App {
@@ -67,6 +83,10 @@ struct App {
     rng: Rng,
     sounds: Option<Sounds>,
     save_timer: f32,
+    scene: Scene,
+    mode: Mode,
+    // Ultima posizione del puntatore in pixel screen (per i bottoni del menu)
+    mouse_px: (f32, f32),
 }
 
 // Ciclo giorno/notte: durata un giorno completo in secondi
@@ -95,6 +115,9 @@ impl App {
             rng: Rng::new(12345),
             sounds: None,
             save_timer: 0.0,
+            scene: Scene::MainMenu,
+            mode: Mode::Survival,
+            mouse_px: (0.0, 0.0),
         }
     }
 
@@ -164,6 +187,202 @@ impl App {
         true
     }
 
+    // Mostra/nasconde il puntatore: nel menu serve, in gioco no (mouse look a delta)
+    fn set_cursor(&mut self, visible: bool) {
+        if let Some(window) = &self.window {
+            let _ = window.set_cursor_visible(visible);
+        }
+        self.mouse_captured = !visible;
+        self.last_mouse = None;
+    }
+
+    // Nuova partita: resetta mondo/player/inventario e entra in gioco
+    fn start_new_game(&mut self, mode: Mode) {
+        self.world = World::new();
+        self.world.ensure_loaded(0.0, 0.0, 2);
+        let surf = self.world.surface_height(8.0, 8.0);
+        self.spawn = glam::Vec3::new(8.0, surf as f32 + 1.0, 8.0);
+        self.player = Player::new();
+        self.player.position = self.spawn;
+        self.camera = Camera::new();
+        self.inventory = Inventory::new();
+        self.survival = Survival::new();
+        self.mode = mode;
+        self.world_time = 0.0;
+        self.save_timer = 0.0;
+        self.mobs.clear();
+        self.drops.clear();
+        self.scene = Scene::Playing;
+        self.set_cursor(false);
+        self.remesh_all();
+    }
+
+    // Continua dal salvataggio: la modalita non e' salvata, si riparte in sopravvivenza
+    fn continue_game(&mut self) -> bool {
+        if !self.load_game() {
+            return false;
+        }
+        self.mode = Mode::Survival;
+        self.player.fly = false;
+        self.remesh_all();
+        self.scene = Scene::Playing;
+        self.set_cursor(false);
+        true
+    }
+
+    fn pause(&mut self) {
+        self.scene = Scene::Paused;
+        self.set_cursor(true);
+    }
+
+    fn resume(&mut self) {
+        self.scene = Scene::Playing;
+        self.set_cursor(false);
+    }
+
+    // Torna al menu principale: salva il mesh vuoto (il mondo non si disegna nel menu)
+    fn goto_menu(&mut self) {
+        self.scene = Scene::MainMenu;
+        self.set_cursor(true);
+        if let Some(renderer) = &mut self.renderer {
+            renderer.clear_meshes();
+            renderer.upload_mob_mesh(&Mesh {
+                vertices: Vec::new(),
+                indices: Vec::new(),
+            });
+        }
+    }
+
+    // Pannello della pausa in pixel: [x, y, w, h]
+    fn pause_panel(&self, w: f32, h: f32) -> [f32; 4] {
+        let pw = 340.0;
+        let ph = 70.0 + 3.0 * 44.0 + 2.0 * 12.0 + 20.0;
+        [(w - pw) / 2.0, (h - ph) / 2.0, pw, ph]
+    }
+
+    // Bottoni del menu corrente: (label, [x, y, w, h]) in pixel
+    fn menu_button_rects(&self, w: f32, h: f32) -> Vec<(&'static str, [f32; 4])> {
+        const BW: f32 = 280.0;
+        const BH: f32 = 44.0;
+        const GAP: f32 = 12.0;
+        let mut labels: Vec<&'static str> = Vec::new();
+        let (x, y0) = match self.scene {
+            Scene::MainMenu => {
+                labels.push("Sopravvivenza");
+                labels.push("Creativa");
+                if std::path::Path::new(save::SAVE_PATH).exists() {
+                    labels.push("Continua");
+                }
+                labels.push("Esci");
+                ((w - BW) / 2.0, h * 0.35)
+            }
+            Scene::Paused => {
+                labels.push("Riprendi");
+                labels.push("Torna al menu");
+                labels.push("Esci");
+                let p = self.pause_panel(w, h);
+                (p[0] + (p[2] - BW) / 2.0, p[1] + 70.0)
+            }
+            Scene::Playing => return Vec::new(),
+        };
+        labels
+            .into_iter()
+            .enumerate()
+            .map(|(i, l)| (l, [x, y0 + i as f32 * (BH + GAP), BW, BH]))
+            .collect()
+    }
+
+    // Mesh del menu/pausa: sfondo, titolo, pannello e bottoni (font pixel 5x7)
+    fn build_menu_mesh(&self, w: u32, h: u32) -> Mesh {
+        let mut vertices: Vec<Vertex> = Vec::new();
+        let mut indices: Vec<u32> = Vec::new();
+
+        match self.scene {
+            Scene::MainMenu => {
+                // Sfondo scuro a schermo intero
+                ui::push_quad(
+                    &mut vertices,
+                    &mut indices,
+                    w,
+                    h,
+                    0.0,
+                    0.0,
+                    w as f32,
+                    h as f32,
+                    [0.05, 0.07, 0.11],
+                );
+                let title = "RUSTCRAFT";
+                let scale = 6.0;
+                let tw = ui::text_width(title, scale);
+                ui::push_text(
+                    &mut vertices,
+                    &mut indices,
+                    w,
+                    h,
+                    title,
+                    (w as f32 - tw) / 2.0,
+                    h as f32 * 0.16,
+                    scale,
+                    [0.35, 0.85, 0.35],
+                );
+            }
+            Scene::Paused => {
+                // Pannello centrale scuro (il mondo resta visibile intorno)
+                let p = self.pause_panel(w as f32, h as f32);
+                ui::push_quad(
+                    &mut vertices,
+                    &mut indices,
+                    w,
+                    h,
+                    p[0],
+                    p[1],
+                    p[2],
+                    p[3],
+                    [0.08, 0.09, 0.12],
+                );
+                let title = "PAUSA";
+                let scale = 4.0;
+                let tw = ui::text_width(title, scale);
+                ui::push_text(
+                    &mut vertices,
+                    &mut indices,
+                    w,
+                    h,
+                    title,
+                    p[0] + (p[2] - tw) / 2.0,
+                    p[1] + 20.0,
+                    scale,
+                    [0.9, 0.9, 0.9],
+                );
+            }
+            Scene::Playing => {}
+        }
+
+        // Bottoni con evidenziazione hover
+        for (label, r) in self.menu_button_rects(w as f32, h as f32) {
+            let hover = ui::point_in(self.mouse_px.0, self.mouse_px.1, r);
+            let bg = if hover { [0.25, 0.3, 0.4] } else { [0.12, 0.13, 0.16] };
+            ui::push_quad(&mut vertices, &mut indices, w, h, r[0], r[1], r[2], r[3], bg);
+            let scale = 2.0;
+            let tw = ui::text_width(label, scale);
+            let ty = r[1] + (r[3] - 7.0 * scale) / 2.0;
+            let fg = if hover { [1.0, 1.0, 1.0] } else { [0.85, 0.85, 0.85] };
+            ui::push_text(
+                &mut vertices,
+                &mut indices,
+                w,
+                h,
+                label,
+                r[0] + (r[2] - tw) / 2.0,
+                ty,
+                scale,
+                fg,
+            );
+        }
+
+        Mesh { vertices, indices }
+    }
+
     // Mesh HUD: hotbar in basso al centro, quadranti in NDC (px -> NDC: x=2*px/w-1, y=1-2*py/h)
     fn build_hud_mesh(&self, w: u32, h: u32) -> Mesh {
         const SLOT: f32 = 48.0;
@@ -210,25 +429,27 @@ impl App {
             }
         }
 
-        // Vita (cuori rossi, 10 icone da 2 HP ciascuna) sopra la hotbar a sinistra
-        const ICON: f32 = 16.0;
-        const STEP: f32 = 20.0;
-        let bar_y = y0 - ICON - 6.0;
-        let hearts = ((self.survival.health / 2.0).ceil() as usize).min(10);
-        for i in 0..10 {
-            let filled = i < hearts;
-            let color = if filled { [0.9, 0.15, 0.15] } else { [0.25, 0.25, 0.25] };
-            push_quad(16.0 + i as f32 * STEP, bar_y, ICON, ICON, color);
-        }
+        // Vita e fame (icone) sopra la hotbar: solo in sopravvivenza
+        if self.mode == Mode::Survival {
+            const ICON: f32 = 16.0;
+            const STEP: f32 = 20.0;
+            let bar_y = y0 - ICON - 6.0;
+            let hearts = ((self.survival.health / 2.0).ceil() as usize).min(10);
+            for i in 0..10 {
+                let filled = i < hearts;
+                let color = if filled { [0.9, 0.15, 0.15] } else { [0.25, 0.25, 0.25] };
+                push_quad(16.0 + i as f32 * STEP, bar_y, ICON, ICON, color);
+            }
 
-        // Fame (10 icone arancioni) sopra la hotbar a destra, allineata a destra
-        let hunger_total = 10.0 * STEP;
-        let hx0 = w as f32 - 16.0 - hunger_total;
-        let hunger = ((self.survival.hunger / 2.0).ceil() as usize).min(10);
-        for i in 0..10 {
-            let filled = i < hunger;
-            let color = if filled { [0.9, 0.6, 0.1] } else { [0.25, 0.25, 0.25] };
-            push_quad(hx0 + i as f32 * STEP, bar_y, ICON, ICON, color);
+            // Fame (10 icone arancioni) sopra la hotbar a destra, allineata a destra
+            let hunger_total = 10.0 * STEP;
+            let hx0 = w as f32 - 16.0 - hunger_total;
+            let hunger = ((self.survival.hunger / 2.0).ceil() as usize).min(10);
+            for i in 0..10 {
+                let filled = i < hunger;
+                let color = if filled { [0.9, 0.6, 0.1] } else { [0.25, 0.25, 0.25] };
+                push_quad(hx0 + i as f32 * STEP, bar_y, ICON, ICON, color);
+            }
         }
 
         Mesh { vertices, indices }
@@ -238,6 +459,11 @@ impl App {
         let now = std::time::Instant::now();
         let dt = now.duration_since(self.last_time).as_secs_f32();
         self.last_time = now;
+
+        // Menu/pausa: il mondo non avanza (dt e' gia stato consumato per il resume)
+        if self.scene != Scene::Playing {
+            return;
+        }
 
         // Ciclo giorno/notte
         self.world_time += dt;
@@ -284,27 +510,45 @@ impl App {
             self.player.velocity.x -= right.x * 5.0 * dt;
             self.player.velocity.z -= right.z * 5.0 * dt;
         }
-        if self.keys_pressed.contains(&PhysicalKey::Code(KeyCode::Space)) {
-            self.player.jump();
+        if self.mode == Mode::Creative {
+            // Volo: spazio sale, shift scende, rilascio -> hover (vy smussata verso il target)
+            self.player.fly = true;
+            let up = self.keys_pressed.contains(&PhysicalKey::Code(KeyCode::Space));
+            let down = self.keys_pressed.contains(&PhysicalKey::Code(KeyCode::ShiftLeft));
+            let target = if up {
+                6.0
+            } else if down {
+                -6.0
+            } else {
+                0.0
+            };
+            self.player.velocity.y += (target - self.player.velocity.y) * (10.0 * dt).min(1.0);
+        } else {
+            self.player.fly = false;
+            if self.keys_pressed.contains(&PhysicalKey::Code(KeyCode::Space)) {
+                self.player.jump();
+            }
         }
 
-        // Sopravvivenza: fame, starvation, regen
-        self.survival.update(dt, moving);
+        // Sopravvivenza: fame, starvation, regen (Creativa: nessun consumo)
+        if self.mode == Mode::Survival {
+            self.survival.update(dt, moving);
+        }
 
         // Suoni: passi mentre si cammina per terra
         if let Some(s) = &mut self.sounds {
             s.step(dt, moving, self.player.on_ground);
         }
 
-        // Aggiorna player (fisica) + danno da caduta
+        // Aggiorna player (fisica) + danno da caduta (solo in sopravvivenza)
         if let Some(impact_vy) = self.player.update(&self.world, dt) {
-            if impact_vy < -12.0 {
+            if self.mode == Mode::Survival && impact_vy < -12.0 {
                 self.survival.damage(-impact_vy - 12.0);
             }
         }
 
         // Danno da vuoto (caduta sotto il mondo)
-        if self.player.position.y < -10.0 {
+        if self.mode == Mode::Survival && self.player.position.y < -10.0 {
             self.survival.damage(1000.0);
         }
 
@@ -443,31 +687,14 @@ impl ApplicationHandler for App {
             let renderer = block_on(Renderer::new(&window));
             self.renderer = Some(renderer);
 
-            // Nascondi il cursore (mouse look con delta di posizione)
-            let _ = window.set_cursor_visible(false);
-            self.mouse_captured = true;
-
             self.window = Some(window);
             self.recreate_depth();
 
             // Audio (muto se non c'e' device)
             self.sounds = Sounds::new();
 
-            // Carica il salvataggio se esiste, altrimenti genera mondo nuovo
-            if !self.load_game() {
-                self.world.ensure_loaded(0.0, 0.0, 2);
-                let surf = self.world.surface_height(8.0, 8.0);
-                self.spawn = glam::Vec3::new(8.0, surf as f32 + 1.0, 8.0);
-                self.player.position = self.spawn;
-            }
-
-            // Mesha e uploada chunks
-            if let Some(renderer) = &mut self.renderer {
-                for (pos, chunk) in self.world.chunks.iter() {
-                    let mesh = mesh_chunk(chunk, &self.world, pos.0, pos.1);
-                    renderer.upload_mesh(&mesh);
-                }
-            }
+            // Si parte dal menu principale: il mondo si genera o carica a gioco avviato
+            self.set_cursor(true);
         }
     }
 
@@ -479,29 +706,38 @@ impl ApplicationHandler for App {
     ) {
         match event {
             WindowEvent::CloseRequested => {
-                self.save_game();
+                // Salva solo se c'e' un mondo in gioco/pausa: dal menu il salvataggio
+                // sovrascriverebbe il slot con un mondo vuoto
+                if self.scene != Scene::MainMenu {
+                    self.save_game();
+                }
                 event_loop.exit();
             }
             WindowEvent::RedrawRequested => {
                 self.update();
 
-                // HUD rebuild ogni frame (vita/fame cambiano continuamente); mesh piccola.
-                // Costruisci il mesh prima (borrow immutabile), poi uploada (borrow mutabile)
-                let hud = self.window.as_ref().map(|window| {
-                    let size = window.inner_size();
-                    self.build_hud_mesh(size.width, size.height)
-                });
-                if let (Some(renderer), Some(hud)) = (&mut self.renderer, hud) {
-                    renderer.upload_hud(&hud);
+                let Some(window) = &self.window else {
+                    return;
+                };
+                let size = window.inner_size();
+
+                // HUD: in gioco hotbar + vita/fame; nel menu/pausa overlay con bottoni
+                let hud = match self.scene {
+                    Scene::Playing => self.build_hud_mesh(size.width, size.height),
+                    Scene::MainMenu | Scene::Paused => {
+                        self.build_menu_mesh(size.width, size.height)
+                    }
+                };
+
+                // Entita (mob + drop): solo quando il mondo e' visibile (gioco/pausa)
+                if self.scene != Scene::MainMenu {
+                    let entity_mesh = self.build_entity_mesh();
+                    if let Some(renderer) = &mut self.renderer {
+                        renderer.upload_mob_mesh(&entity_mesh);
+                    }
                 }
 
-                // Entita (mob + drop): mesh cubi ogni frame (buffer sostituiti)
-                let entity_mesh = self.build_entity_mesh();
-                if let Some(renderer) = &mut self.renderer {
-                    renderer.upload_mob_mesh(&entity_mesh);
-                }
-
-                if let (Some(renderer), Some(depth_view), Some(window)) = (&mut self.renderer, &self.depth_view, &self.window) {
+                if let (Some(renderer), Some(depth_view)) = (&mut self.renderer, &self.depth_view) {
                     // Ciclo giorno/notte: t=0 mezzogiorno, t=0.5 mezzanotte
                     let t = (self.world_time / DAY_LENGTH) % 1.0;
                     let b = 0.5 * (1.0 + (t * std::f32::consts::TAU).cos()); // 0..1
@@ -514,9 +750,9 @@ impl ApplicationHandler for App {
                     // Luce sul mondo: di notte non va completamente nero
                     let sunlight = 0.25 + 0.75 * b;
 
-                    let size = window.inner_size();
                     let vp = self.camera.vp_matrix(size.width, size.height);
                     renderer.update_camera(vp, sunlight);
+                    renderer.upload_hud(&hud);
 
                     renderer.render(self.depth_texture.as_ref().unwrap(), depth_view, sky);
                 }
@@ -532,6 +768,14 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == winit::event::ElementState::Pressed {
                     self.keys_pressed.insert(event.physical_key);
+                    // Esc: pausa/riprendi il gioco (nel menu non fa nulla)
+                    if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
+                        match self.scene {
+                            Scene::Playing => self.pause(),
+                            Scene::Paused => self.resume(),
+                            Scene::MainMenu => {}
+                        }
+                    }
                     // Digit1..Digit9: seleziona slot hotbar
                     let slot = match event.physical_key {
                         PhysicalKey::Code(KeyCode::Digit1) => Some(0),
@@ -563,7 +807,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if state == winit::event::ElementState::Pressed {
+                if state == winit::event::ElementState::Pressed && self.scene == Scene::Playing {
                     // Raycast dalla camera: blocco + mob (vince il piu vicino)
                     let origin = self.camera.position;
                     let dir = self.camera.direction();
@@ -676,9 +920,48 @@ impl ApplicationHandler for App {
                         }
                         _ => {}
                     }
+                } else if state == winit::event::ElementState::Pressed
+                    && button == winit::event::MouseButton::Left
+                {
+                    // Menu: click su un bottone (solo tasto sinistro)
+                    let size = self.window.as_ref().map(|w| w.inner_size());
+                    if let Some(size) = size {
+                        let rects = self.menu_button_rects(size.width as f32, size.height as f32);
+                        for (label, r) in rects {
+                            if ui::point_in(self.mouse_px.0, self.mouse_px.1, r) {
+                                match (self.scene, label) {
+                                    (Scene::MainMenu, "Sopravvivenza") => {
+                                        self.start_new_game(Mode::Survival);
+                                    }
+                                    (Scene::MainMenu, "Creativa") => {
+                                        self.start_new_game(Mode::Creative);
+                                    }
+                                    (Scene::MainMenu, "Continua") => {
+                                        if !self.continue_game() {
+                                            self.start_new_game(Mode::Survival);
+                                        }
+                                    }
+                                    (Scene::MainMenu, "Esci") => event_loop.exit(),
+                                    (Scene::Paused, "Riprendi") => self.resume(),
+                                    (Scene::Paused, "Torna al menu") => {
+                                        self.save_game();
+                                        self.goto_menu();
+                                    }
+                                    (Scene::Paused, "Esci") => {
+                                        self.save_game();
+                                        event_loop.exit();
+                                    }
+                                    _ => {}
+                                }
+                                break;
+                            }
+                        }
+                    }
                 }
             }
             WindowEvent::CursorMoved { device_id: _, position } => {
+                // Posizione puntatore sempre tracciata (hover bottoni nel menu)
+                self.mouse_px = (position.x as f32, position.y as f32);
                 if self.mouse_captured {
                     // Mouse look: delta rispetto alla posizione precedente
                     match self.last_mouse {
@@ -727,6 +1010,41 @@ mod tests {
         assert_eq!(app2.player.position, app.player.position);
         assert_eq!(app2.camera.yaw, 90.0);
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn menu_button_rects_main_and_pause() {
+        let app = App::new();
+        assert_eq!(app.scene, Scene::MainMenu);
+        let rects = app.menu_button_rects(800.0, 600.0);
+        // 3 bottoni senza save (4 con): il primo e' sempre Sopravvivenza
+        assert!(rects.len() == 3 || rects.len() == 4);
+        assert_eq!(rects[0].0, "Sopravvivenza");
+        assert!(rects
+            .iter()
+            .all(|(_, r)| r[0] >= 0.0 && r[0] + r[2] <= 800.0 && r[1] >= 0.0));
+
+        let mut paused = App::new();
+        paused.scene = Scene::Paused;
+        let rects = paused.menu_button_rects(800.0, 600.0);
+        assert_eq!(rects.len(), 3);
+        assert_eq!(rects[0].0, "Riprendi");
+        // I bottoni stanno dentro il pannello
+        let p = paused.pause_panel(800.0, 600.0);
+        assert!(rects
+            .iter()
+            .all(|(_, r)| r[0] >= p[0] && r[0] + r[2] <= p[0] + p[2]));
+    }
+
+    #[test]
+    fn menu_mesh_builds_in_main_and_pause() {
+        let app = App::new();
+        let m = app.build_menu_mesh(800, 600);
+        assert!(!m.vertices.is_empty());
+        let mut paused = App::new();
+        paused.scene = Scene::Paused;
+        let m = paused.build_menu_mesh(800, 600);
+        assert!(!m.vertices.is_empty());
     }
 }
 
