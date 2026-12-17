@@ -9,3 +9,8 @@
 - Completata Fase 1: chunk 16³, mesher face-culling, world, renderer wgpu, camera FPS, fisica player (commit d319120)
 - Completata Fase 3A: raycast DDA voxel, mouse look, break/place blocchi (commit cdc0fd3)
 - Completata Fase 3B: hotbar 9 slot (src/inventory.rs), selezione Digit1-9 + rotellina, HUD pipeline wgpu (quadranti NDC, depth Always), right-click usa blocco selezionato; cargo check OK, smoke run OK
+- Completata Fase 3A sopravvivenza (src/survival.rs): vita/fame, starvation+regen, danno da caduta (>12 m/s) e vuoto, morte+respawn con R, HUD cuori/fame; cargo check OK, smoke run OK (commit 81c1443)
+- Completato ciclo giorno/notte (600s/giorno, colore cielo interpolato, uniform sunlight nel shader) (commit 2d2821a)
+- Completata sky light nel mesher (colonna libera = luce, altrimenti ombra 0.45) (commit 6dd0f98)
+- Completata generazione terreno collinare: simplex 2 ottave, grass/dirt/stone, spawn su superficie (commit 71b4a29)
+- Completati mobs base (src/mob.rs): spawn pig vicino al player (cap 8), AI wander, gravita+collisioni AABB (world.is_solid_box), rendering cubi con pipeline principale; cargo check OK, smoke run OK (commit 4d49d7b)

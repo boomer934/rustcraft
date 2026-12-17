@@ -7,15 +7,17 @@
 - Stack: winit 0.30 + wgpu 22 + glam + serde + noise + image
 
 ## Ultimo aggiornamento
-- 2026-12-17: Fase 3B completata (hotbar 9 slot, selezione con 1-9 e rotellina, HUD rendering, block placement usa slot selezionato)
+- 2026-12-17: mobs base (spawn pig, AI wander, gravita+collisioni, rendering cubi); fase 3 quasi completa
 
 ## Fasi completate
 - Fase 0: setup, piano, memoria, skeleton, push GitHub
 - Fase 1: chunk storage, mesher face-culling, world HashMap, renderer wgpu, camera FPS, fisica player
 - Fase 2: raycast DDA, mouse look, break/place blocchi, hotbar + HUD
+- Fase 3 (quasi): sopravvivenza, giorno/notte, sky light, terreno noise, mobs base
 
 ## Prossima fase
-- Fase 3: sopravvivenza (vita/fame/danno/morte/respawn, ciclo giorno/notte, luce, mobs, suoni)
+- Fase 3 residue: block light/torce, drop/interazione mob, sound
+- Poi Fase 4: menu, salvataggio mondo, performance, release
 
 ## Note tecniche
 - wgpu 22: Surface<'static> via transmute; depth_write_enabled/depth_compare sono valori plain; request_device(descriptor, None)

@@ -18,7 +18,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - **Creativa:** volo, infinito blocchi, nessun danno, inv editing
 
 ## Features principali (tracklist)
-- [ ] Generazione mondo (chunk 16³, biomi, altura, caverne) — flat done, hilly/noise pending
+- [ ] Generazione mondo (chunk 16³, biomi, altura, caverne) — altura con noise done, biomi/caverne pending
 - [x] Rendering chunk con meshing greedy (culling facce nascoste)
 - [x] Rendering chunk dinamici (carica in radius; unload pending)
 - [x] Giocatore: movimento, gravità, collisioni AABB, camera FPS
@@ -26,8 +26,8 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - [x] Inventario/hotbar + selezione slot
 - [ ] Crafting grid (2x2/3x3) + recipes
 - [ ] Furnace (cottura/fusione, fuel)
-- [ ] Mobs base (spawn, AI semplice, drop)
-- [ ] Cicli giorno/notte + luce (sky light + block light)
+- [ ] Mobs base (spawn, AI semplice, drop) — spawn/AIwander/rendering done, drop/interazione pending
+- [ ] Cicli giorno/notte + luce (sky light + block light) — giorno/notte + sky light done, block light pending
 - [ ] Fluidi (acqua lava, flow simulato) — fase 2
 - [ ] Salvataggio/caricamento mondo (per chunk, su disco)
 - [ ] Menu: main menu, pausa, opzioni, selezione mondo, creazione mondo
@@ -46,7 +46,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - [x] Chunk + voxel storage
 - [x] Meshing chunk (greedy meshing base)
 - [x] Camera FPS + movimento + collisioni
-- [x] Generazione terreno flat (hilly con noise: pending)
+- [x] Generazione terreno flat/hilly con noise
 - [x] Render mondo completo
 
 ### Fase 2 — Interazione e inventory
@@ -56,9 +56,9 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - [ ] Furnace base
 
 ### Fase 3 — Sopravvivenza completa
-- [ ] Vita/fame/danno/morte/respawn
-- [ ] Mobs + AI base
-- [ ] Ciclo giorno/notte + illuminazione
+- [x] Vita/fame/danno/morte/respawn
+- [x] Mobs + AI base (wander, gravita, collisioni, rendering cubi; drop/interazione pending)
+- [x] Ciclo giorno/notte + sky light (block light/torce pending)
 - [ ] Sound
 
 ### Fase 4 — Polish e release
@@ -79,5 +79,5 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - Decisioni su sicurezza/auth/deploy → solo agente principale.
 
 ## Prossimi passi
-1. Fase 3: sopravvivenza (vita/fame/danno/morte/respawn, ciclo giorno/notte, luce, mobs, suoni)
+1. Fase 3 residue: block light/torce, drop/interazione mob, sound (step/break/place/ambient)
 2. Poi Fase 4: menu, salvataggio mondo, performance, release

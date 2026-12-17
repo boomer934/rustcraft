@@ -1,10 +1,10 @@
 # Prossimi Passi
 
 ## Fase 3 - Sopravvivenza
-- [ ] Vita/fame/danno/morte/respawn (health bar HUD)
-- [ ] Ciclo giorno/notte (sky color + luce)
-- [ ] Illuminazione (sky light + block light propagation)
-- [ ] Mobs base (spawn, AI semplice, drop)
+- [x] Vita/fame/danno/morte/respawn (health bar HUD)
+- [x] Ciclo giorno/notte (sky color + luce)
+- [ ] Illuminazione block light/torce (sky light gia fatta)
+- [x] Mobs base (spawn, AI wander, rendering) — drop/interazione pending
 - [ ] Suoni (step, break/place, ambient)
 
 ## Fase 4 - Polish
