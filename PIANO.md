@@ -27,7 +27,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - [ ] Crafting grid (2x2/3x3) + recipes
 - [ ] Furnace (cottura/fusione, fuel)
 - [x] Mobs base (spawn, AI semplice, drop, interazione)
-- [ ] Cicli giorno/notte + luce (sky light + block light) — giorno/notte + sky light done, block light pending
+- [x] Cicli giorno/notte + luce (sky light + block light) — giorno/notte, sky light e block light/torce (BFS) done
 - [ ] Fluidi (acqua lava, flow simulato) — fase 2
 - [ ] Salvataggio/caricamento mondo (per chunk, su disco)
 - [ ] Menu: main menu, pausa, opzioni, selezione mondo, creazione mondo
@@ -58,7 +58,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 ### Fase 3 — Sopravvivenza completa
 - [x] Vita/fame/danno/morte/respawn
 - [x] Mobs + AI base (wander, gravita, collisioni, rendering, drop, interazione)
-- [x] Ciclo giorno/notte + sky light (block light/torce pending)
+- [x] Ciclo giorno/notte + sky light + block light/torce (propagazione BFS, refresh zona)
 - [x] Sound (sintesi PCM: passi, rotture, posizionamento, cibo, versi mob)
 
 ### Fase 4 — Polish e release
@@ -79,5 +79,5 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - Decisioni su sicurezza/auth/deploy → solo agente principale.
 
 ## Prossimi passi
-1. Fase 3 residue: block light/torce (propagazione BFS)
-2. Poi Fase 4: menu, salvataggio mondo, performance, release
+1. Fase 3 completata: si passa alla Fase 4
+2. Fase 4: menu completo, salvataggio mondo (bincode), performance tuning, build release
