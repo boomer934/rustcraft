@@ -17,6 +17,10 @@ pub enum Item {
     Stick,
     CraftingTable,
     Sand,
+    Charcoal,
+    CookedPorkchop,
+    Glass,
+    Furnace,
 }
 
 impl Item {
@@ -33,11 +37,15 @@ impl Item {
             Item::Stick => None, // non posizionabile
             Item::CraftingTable => Some(BlockType::CraftingTable),
             Item::Sand => Some(BlockType::Sand),
+            Item::Charcoal => None, // fuel, non posizionabile
+            Item::CookedPorkchop => None,
+            Item::Glass => Some(BlockType::Glass),
+            Item::Furnace => Some(BlockType::Furnace),
         }
     }
 
     pub fn is_food(self) -> bool {
-        matches!(self, Item::Porkchop)
+        matches!(self, Item::Porkchop | Item::CookedPorkchop)
     }
 }
 

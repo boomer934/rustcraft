@@ -15,6 +15,8 @@ pub enum BlockType {
     Planks = 7,
     CraftingTable = 8,
     Sand = 9,
+    Furnace = 10,
+    Glass = 11,
 }
 
 impl BlockType {
@@ -29,6 +31,8 @@ impl BlockType {
             7 => Self::Planks,
             8 => Self::CraftingTable,
             9 => Self::Sand,
+            10 => Self::Furnace,
+            11 => Self::Glass,
             _ => Self::Air,
         }
     }
@@ -37,7 +41,7 @@ impl BlockType {
         self as u8
     }
 
-    // Un blocco opaco blocca la luce e la collisione; aria e torcia la attraversano
+    // Un blocco opaco blocca la luce; aria, torcia e vetro la attraversano
     pub fn is_opaque(self) -> bool {
         matches!(
             self,
@@ -49,7 +53,14 @@ impl BlockType {
                 | Self::Planks
                 | Self::CraftingTable
                 | Self::Sand
+                | Self::Furnace
         )
+    }
+
+    // Un blocco solido blocca la collisione (come above piu' il vetro:
+    // la luce lo attraversa ma il player ci sbatte contro)
+    pub fn is_solid(self) -> bool {
+        self.is_opaque() || self == Self::Glass
     }
 
     // Livello di luce emesso dal blocco (0 = none)

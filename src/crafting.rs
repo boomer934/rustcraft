@@ -43,6 +43,24 @@ pub const RECIPES: &[Recipe] = &[
         output: Item::CraftingTable,
         count: 1,
     },
+    // 8 pietra ad anello (centro vuoto) -> 1 furnace (solo griglia 3x3)
+    Recipe {
+        width: 3,
+        height: 3,
+        cells: &[
+            Some(Item::Stone),
+            Some(Item::Stone),
+            Some(Item::Stone),
+            Some(Item::Stone),
+            None,
+            Some(Item::Stone),
+            Some(Item::Stone),
+            Some(Item::Stone),
+            Some(Item::Stone),
+        ],
+        output: Item::Furnace,
+        count: 1,
+    },
 ];
 
 // Match della grid (row-major, size x size) contro le recipe: estrae il
@@ -150,6 +168,24 @@ mod tests {
         // mix non riconoscibile
         let mix = grid2x2(Some(Item::Wood), Some(Item::Stone), None, None);
         assert_eq!(match_recipe(&mix, 2), None);
+    }
+
+    #[test]
+    fn furnace_recipe_ring() {
+        // Anello di 8 pietra in griglia 3x3 -> 1 furnace
+        let mut g3 = vec![None; 9];
+        for i in 0..9 {
+            if i != 4 {
+                g3[i] = Some(Item::Stone);
+            }
+        }
+        assert_eq!(match_recipe(&g3, 3), Some((Item::Furnace, 1)));
+        // Anello con un buco in piu': nessuna recipe
+        g3[0] = None;
+        assert_eq!(match_recipe(&g3, 3), None);
+        // In griglia 2x2 l'anello 3x3 non entra (bounding box troppo grande)
+        let g2 = grid2x2(Some(Item::Stone), Some(Item::Stone), Some(Item::Stone), Some(Item::Stone));
+        assert_eq!(match_recipe(&g2, 2), None);
     }
 
     #[test]

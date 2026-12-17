@@ -28,6 +28,8 @@ pub fn block_color(block: BlockType) -> [f32; 3] {
         BlockType::Planks => [0.72, 0.52, 0.28],
         BlockType::CraftingTable => [0.6, 0.42, 0.22],
         BlockType::Sand => [0.85, 0.75, 0.45],
+        BlockType::Furnace => [0.4, 0.4, 0.45],
+        BlockType::Glass => [0.7, 0.85, 0.95],
     }
 }
 
@@ -106,7 +108,7 @@ pub fn mesh_chunk(chunk: &Chunk, world: &World, cx: i32, cz: i32) -> Mesh {
     let mut vertex_count = 0u32;
 
     // 6 direzioni: +x, -x, +y, -y, +z, -z
-    // Per ogni voxel genera le facce esposte (adiacenti ad aria o torce)
+    // Per ogni voxel genera le facce esposte (adiacenti non solidi: aria, torcia, vetro)
     for y in 0..CHUNK_SIZE {
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
@@ -125,7 +127,7 @@ pub fn mesh_chunk(chunk: &Chunk, world: &World, cx: i32, cz: i32) -> Mesh {
 
                 // +X face (x+1)
                 let (nb, nbl, nsky) = neighbor(wx + 1, y as i32, wz);
-                if !nb.is_opaque() {
+                if !nb.is_solid() {
                     let color = face_color(base, nsky, nbl, self_lit);
                     let base_i = vertex_count;
                     vertices.extend_from_slice(&[
@@ -140,7 +142,7 @@ pub fn mesh_chunk(chunk: &Chunk, world: &World, cx: i32, cz: i32) -> Mesh {
 
                 // -X face (x-1)
                 let (nb, nbl, nsky) = neighbor(wx - 1, y as i32, wz);
-                if !nb.is_opaque() {
+                if !nb.is_solid() {
                     let color = face_color(base, nsky, nbl, self_lit);
                     let base_i = vertex_count;
                     vertices.extend_from_slice(&[
@@ -155,7 +157,7 @@ pub fn mesh_chunk(chunk: &Chunk, world: &World, cx: i32, cz: i32) -> Mesh {
 
                 // +Y face (y+1)
                 let (nb, nbl, nsky) = neighbor(wx, y as i32 + 1, wz);
-                if !nb.is_opaque() {
+                if !nb.is_solid() {
                     let color = face_color(base, nsky, nbl, self_lit);
                     let base_i = vertex_count;
                     vertices.extend_from_slice(&[
@@ -170,7 +172,7 @@ pub fn mesh_chunk(chunk: &Chunk, world: &World, cx: i32, cz: i32) -> Mesh {
 
                 // -Y face (y-1)
                 let (nb, nbl, nsky) = neighbor(wx, y as i32 - 1, wz);
-                if !nb.is_opaque() {
+                if !nb.is_solid() {
                     let color = face_color(base, nsky, nbl, self_lit);
                     let base_i = vertex_count;
                     vertices.extend_from_slice(&[
@@ -185,7 +187,7 @@ pub fn mesh_chunk(chunk: &Chunk, world: &World, cx: i32, cz: i32) -> Mesh {
 
                 // +Z face (z+1)
                 let (nb, nbl, nsky) = neighbor(wx, y as i32, wz + 1);
-                if !nb.is_opaque() {
+                if !nb.is_solid() {
                     let color = face_color(base, nsky, nbl, self_lit);
                     let base_i = vertex_count;
                     vertices.extend_from_slice(&[
@@ -200,7 +202,7 @@ pub fn mesh_chunk(chunk: &Chunk, world: &World, cx: i32, cz: i32) -> Mesh {
 
                 // -Z face (z-1)
                 let (nb, nbl, nsky) = neighbor(wx, y as i32, wz - 1);
-                if !nb.is_opaque() {
+                if !nb.is_solid() {
                     let color = face_color(base, nsky, nbl, self_lit);
                     let base_i = vertex_count;
                     vertices.extend_from_slice(&[

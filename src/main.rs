@@ -1,5 +1,5 @@
 // RustCraft - Minecraft-like in Rust
-// Fase 5D: content (biomi deserto/prateria + caverne noise 3D nel terrain)
+// Fase 5E: content (furnace base: fusione sabbia->vetro, legno->carbone, carne cotta)
 
 mod chunk;
 mod mesher;
@@ -16,11 +16,13 @@ mod sound;
 mod save;
 mod ui;
 mod crafting;
+mod furnace;
 
 use chunk::{BlockType, CHUNK_SIZE};
 use mesher::{block_color, mesh_chunk, Mesh, Vertex};
 use inventory::{Inventory, Item, ItemStack, MAX_STACK};
 use crafting::match_recipe;
+use furnace::SMELT_TIME;
 use survival::{Survival, MAX_HUNGER};
 use world::{ChunkPos, World};
 use renderer::Renderer;
@@ -41,7 +43,7 @@ use winit::window::WindowAttributes;
 use pollster::block_on;
 
 fn main() {
-    println!("RustCraft v0.1.0 - Fase 5D: content (biomi + caverne)");
+    println!("RustCraft v0.1.0 - Fase 5E: content (furnace base)");
 
     let event_loop = EventLoop::new().unwrap();
     let mut app = App::new();
@@ -140,6 +142,43 @@ fn crafting_layout(w: f32, h: f32, size: usize) -> CraftLayout {
     }
 }
 
+// Layout del pannello furnace in pixel (condiviso da disegno e click):
+// input in alto, fuel in basso (fiamma nel mezzo), output a destra con
+// la freccia di progresso.
+struct FurnaceLayout {
+    panel: [f32; 4],
+    input: [f32; 4],
+    fuel: [f32; 4],
+    output: [f32; 4],
+}
+
+const FURN_SLOT: f32 = 44.0;
+const FURN_FLAME_H: f32 = 16.0;
+const FURN_ARROW: f32 = 36.0;
+
+fn furnace_layout(w: f32, h: f32) -> FurnaceLayout {
+    const PAD: f32 = CRAFT_PAD;
+    const TITLE_H: f32 = CRAFT_TITLE_H;
+    let col_h = FURN_SLOT + FURN_FLAME_H + FURN_SLOT;
+    let pw = PAD + FURN_SLOT + FURN_ARROW + FURN_SLOT + PAD;
+    let ph = PAD + TITLE_H + col_h + PAD + 18.0; // +18: riga del suggerimento
+    let px = (w - pw) / 2.0;
+    let py = (h - ph) / 2.0 - 20.0;
+    let ix = px + PAD;
+    let iy = py + PAD + TITLE_H;
+    FurnaceLayout {
+        panel: [px, py, pw, ph],
+        input: [ix, iy, FURN_SLOT, FURN_SLOT],
+        fuel: [ix, iy + FURN_SLOT + FURN_FLAME_H, FURN_SLOT, FURN_SLOT],
+        output: [
+            px + PAD + FURN_SLOT + FURN_ARROW,
+            iy + (col_h - FURN_SLOT) / 2.0,
+            FURN_SLOT,
+            FURN_SLOT,
+        ],
+    }
+}
+
 // Rettangoli degli slot dell'hotbar in pixel (condivisi da HUD e click crafting)
 fn hotbar_slot_rects(w: f32, h: f32) -> Vec<[f32; 4]> {
     const SLOT: f32 = 48.0;
@@ -178,6 +217,9 @@ struct App {
     scene: Scene,
     mode: Mode,
     crafting: CraftingUi,
+    // Furnace aperta: posizione mondo del blocco + stack "in mano" della UI
+    furnace_open: Option<(i32, i32, i32)>,
+    furnace_held: Option<ItemStack>,
     // Ultima posizione del puntatore in pixel screen (per i bottoni del menu)
     mouse_px: (f32, f32),
 }
@@ -211,6 +253,8 @@ impl App {
             scene: Scene::MainMenu,
             mode: Mode::Survival,
             crafting: CraftingUi::new(),
+            furnace_open: None,
+            furnace_held: None,
             mouse_px: (0.0, 0.0),
         }
     }
@@ -321,6 +365,8 @@ impl App {
         self.mobs.clear();
         self.drops.clear();
         self.crafting = CraftingUi::new();
+        self.furnace_open = None;
+        self.furnace_held = None;
         self.scene = Scene::Playing;
         self.set_cursor(false);
         self.remesh_dirty();
@@ -334,6 +380,8 @@ impl App {
         self.mode = Mode::Survival;
         self.player.fly = false;
         self.crafting = CraftingUi::new();
+        self.furnace_open = None;
+        self.furnace_held = None;
         self.remesh_dirty();
         self.scene = Scene::Playing;
         self.set_cursor(false);
@@ -494,6 +542,85 @@ impl App {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Apre la UI della furnace (right-click sul blocco): lo stato vive nel
+    // World, la UI e' solo una finestra su quello stato
+    fn open_furnace(&mut self, pos: (i32, i32, i32)) {
+        self.world
+            .furnaces
+            .entry(pos)
+            .or_insert_with(furnace::FurnaceState::new);
+        self.furnace_open = Some(pos);
+        self.furnace_held = None;
+        self.set_cursor(true);
+    }
+
+    // Chiude la furnace: lo stack in mano torna nell'inventario (il contenuto
+    // della furnace resta nel blocco)
+    fn close_furnace(&mut self) {
+        if let Some(hs) = self.furnace_held.take() {
+            self.give_item(hs.item, hs.count);
+        }
+        self.furnace_open = None;
+        self.set_cursor(false);
+    }
+
+    // Click sulla UI furnace: output (prendi 1 nell'inventario), slot
+    // input/fuel e hotbar con slot_merge
+    fn furnace_click(&mut self, right: bool) {
+        let Some(pos) = self.furnace_open else {
+            return;
+        };
+        let Some(window) = &self.window else {
+            return;
+        };
+        let size = window.inner_size();
+        let (mx, my) = self.mouse_px;
+        let layout = furnace_layout(size.width as f32, size.height as f32);
+
+        // Slot di output: prende 1 item nell'inventario (pieno: niente)
+        if ui::point_in(mx, my, layout.output) {
+            if let Some(st) = self.world.furnaces.get_mut(&pos) {
+                if let Some(out) = st.output {
+                    if self.inventory.add(out.item, 1) {
+                        st.output = if out.count > 1 {
+                            Some(ItemStack {
+                                item: out.item,
+                                count: out.count - 1,
+                            })
+                        } else {
+                            None
+                        };
+                    }
+                }
+            }
+            return;
+        }
+        // Slot input/fuel
+        for r in [layout.input, layout.fuel] {
+            if ui::point_in(mx, my, r) {
+                if let Some(st) = self.world.furnaces.get_mut(&pos) {
+                    let slot = if r == layout.input {
+                        &mut st.input
+                    } else {
+                        &mut st.fuel
+                    };
+                    Self::slot_merge(&mut self.furnace_held, slot, right);
+                }
+                return;
+            }
+        }
+        // Slot dell'hotbar
+        for (i, r) in hotbar_slot_rects(size.width as f32, size.height as f32)
+            .into_iter()
+            .enumerate()
+        {
+            if ui::point_in(mx, my, r) {
+                Self::slot_merge(&mut self.furnace_held, &mut self.inventory.slots[i], right);
+                return;
             }
         }
     }
@@ -706,6 +833,11 @@ impl App {
             self.push_crafting_mesh(&mut vertices, &mut indices, w, h);
         }
 
+        // Pannello furnace aperto (right-click sul blocco furnace)
+        if self.furnace_open.is_some() {
+            self.push_furnace_mesh(&mut vertices, &mut indices, w, h);
+        }
+
         Mesh { vertices, indices }
     }
 
@@ -792,6 +924,66 @@ impl App {
         }
     }
 
+    // Disegno del pannello furnace: sfondo, titolo, slot input/fuel/output,
+    // fiamma, freccia di progresso, stack in mano al cursore
+    fn push_furnace_mesh(&self, vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>, w: u32, h: u32) {
+        let Some(pos) = self.furnace_open else {
+            return;
+        };
+        let Some(st) = self.world.furnaces.get(&pos) else {
+            return;
+        };
+        let layout = furnace_layout(w as f32, h as f32);
+
+        // Pannello di sfondo + titolo
+        ui::push_quad(vertices, indices, w, h, layout.panel[0], layout.panel[1], layout.panel[2], layout.panel[3], [0.10, 0.10, 0.10]);
+        ui::push_text(vertices, indices, w, h, "FURNACE", layout.panel[0] + CRAFT_PAD, layout.panel[1] + 7.0, 2.0, [0.9, 0.9, 0.9]);
+
+        // Helper: slot (sfondo + item dentro + conteggio)
+        let mut draw_slot = |r: [f32; 4], stack: Option<ItemStack>| {
+            ui::push_quad(vertices, indices, w, h, r[0], r[1], r[2], r[3], [0.30, 0.30, 0.30]);
+            if let Some(s) = stack {
+                ui::push_quad(vertices, indices, w, h, r[0] + 5.0, r[1] + 5.0, r[2] - 10.0, r[3] - 10.0, item_color(s.item));
+                if s.count > 1 {
+                    let txt = s.count.to_string();
+                    let tw = ui::text_width(&txt, 1.5);
+                    ui::push_text(vertices, indices, w, h, &txt, r[0] + r[2] - tw - 3.0, r[1] + r[3] - 12.0, 1.5, [1.0, 1.0, 1.0]);
+                }
+            }
+        };
+        draw_slot(layout.input, st.input);
+        draw_slot(layout.fuel, st.fuel);
+        draw_slot(layout.output, st.output);
+
+        // Fiamma tra input e fuel: arancione se brucia, grigia se spenta
+        let flame_color = if st.burn_left > 0.0 { [0.95, 0.6, 0.1] } else { [0.35, 0.35, 0.35] };
+        let fx = layout.input[0] + (FURN_SLOT - 12.0) / 2.0;
+        let fy = layout.input[1] + FURN_SLOT + (FURN_FLAME_H - 12.0) / 2.0;
+        ui::push_quad(vertices, indices, w, h, fx, fy, 12.0, 12.0, flame_color);
+
+        // Freccia input -> output: asta grigia + testa, poi riempimento
+        // arancione proporzionale al progresso della fusione
+        let arrow_x = layout.input[0] + FURN_SLOT + 2.0;
+        let arrow_cy = layout.output[1] + FURN_SLOT / 2.0;
+        ui::push_quad(vertices, indices, w, h, arrow_x, arrow_cy - 3.0, FURN_ARROW - 18.0, 6.0, [0.8, 0.8, 0.8]);
+        ui::push_quad(vertices, indices, w, h, arrow_x + FURN_ARROW - 14.0, arrow_cy - 7.0, 4.0, 14.0, [0.8, 0.8, 0.8]);
+        ui::push_quad(vertices, indices, w, h, arrow_x + FURN_ARROW - 10.0, arrow_cy - 5.0, 4.0, 10.0, [0.8, 0.8, 0.8]);
+        ui::push_quad(vertices, indices, w, h, arrow_x + FURN_ARROW - 6.0, arrow_cy - 3.0, 4.0, 6.0, [0.8, 0.8, 0.8]);
+        let fill = (st.progress / SMELT_TIME).clamp(0.0, 1.0) * (FURN_ARROW - 18.0);
+        if fill > 0.0 {
+            ui::push_quad(vertices, indices, w, h, arrow_x, arrow_cy - 3.0, fill, 6.0, [0.95, 0.6, 0.1]);
+        }
+
+        // Suggerimento di chiusura in fondo al pannello
+        ui::push_text(vertices, indices, w, h, "ESC: CHIUDI", layout.panel[0] + CRAFT_PAD, layout.panel[1] + layout.panel[3] - 14.0, 1.5, [0.6, 0.6, 0.6]);
+
+        // Stack in mano: segue il cursore
+        if let Some(hs) = &self.furnace_held {
+            let (mx, my) = self.mouse_px;
+            ui::push_quad(vertices, indices, w, h, mx - 8.0, my - 8.0, 16.0, 16.0, item_color(hs.item));
+        }
+    }
+
     fn update(&mut self) {
         let now = std::time::Instant::now();
         let dt = now.duration_since(self.last_time).as_secs_f32();
@@ -804,6 +996,9 @@ impl App {
 
         // Ciclo giorno/notte
         self.world_time += dt;
+
+        // Furnace: la fusione avanza anche con la UI chiusa
+        self.world.tick_furnaces(dt);
 
         // Autosave periodico (ogni 30 s)
         self.save_timer += dt;
@@ -824,9 +1019,9 @@ impl App {
         }
 
         // Input tastiera (winit 0.30: PhysicalKey::Code(KeyCode::...))
-        // Con la griglia di crafting aperta il player non si muove (niente WASD/volo/salto)
+        // Con griglia di crafting o pannello furnace aperto il player non si muove
         let mut moving = false;
-        if !self.crafting.open {
+        if !self.crafting.open && self.furnace_open.is_none() {
         if self.keys_pressed.contains(&PhysicalKey::Code(KeyCode::KeyW)) {
             moving = true;
             self.player.velocity.x += self.camera.direction().normalize().x * 5.0 * dt;
@@ -868,7 +1063,7 @@ impl App {
                 self.player.jump();
             }
         }
-        } // fine del guard "griglia di crafting chiusa"
+        } // fine del guard "griglia di crafting / furnace chiusi"
 
         // Sopravvivenza: fame, starvation, regen (Creativa: nessun consumo)
         if self.mode == Mode::Survival {
@@ -1014,6 +1209,8 @@ fn item_color(item: Item) -> [f32; 3] {
     match item.block() {
         Some(b) => block_color(b),
         None if item == Item::Stick => [0.6, 0.45, 0.25],
+        None if item == Item::Charcoal => [0.2, 0.2, 0.2],
+        None if item == Item::CookedPorkchop => [0.75, 0.45, 0.2],
         None => [0.95, 0.6, 0.6], // porkchop
     }
 }
@@ -1030,6 +1227,8 @@ fn drop_item(block: BlockType) -> Option<Item> {
         BlockType::Planks => Some(Item::Planks),
         BlockType::CraftingTable => Some(Item::CraftingTable),
         BlockType::Sand => Some(Item::Sand),
+        BlockType::Furnace => Some(Item::Furnace),
+        BlockType::Glass => Some(Item::Glass),
         BlockType::Air => None,
     }
 }
@@ -1125,12 +1324,14 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == winit::event::ElementState::Pressed {
                     self.keys_pressed.insert(event.physical_key);
-                    // Esc: chiude la griglia di crafting, altrimenti pausa/riprendi
+                    // Esc: chiude griglia/furnace, altrimenti pausa/riprendi
                     if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
                         match self.scene {
                             Scene::Playing => {
                                 if self.crafting.open {
                                     self.close_crafting();
+                                } else if self.furnace_open.is_some() {
+                                    self.close_furnace();
                                 } else {
                                     self.pause();
                                 }
@@ -1189,6 +1390,13 @@ impl ApplicationHandler for App {
                             winit::event::MouseButton::Right => self.crafting_click(true),
                             _ => {}
                         }
+                    } else if self.furnace_open.is_some() {
+                        // Pannello furnace aperto: i click gestiscono gli slot, nessuna interazione col mondo
+                        match button {
+                            winit::event::MouseButton::Left => self.furnace_click(false),
+                            winit::event::MouseButton::Right => self.furnace_click(true),
+                            _ => {}
+                        }
                     } else {
                     // Raycast dalla camera: blocco + mob (vince il piu vicino)
                     let origin = self.camera.position;
@@ -1240,6 +1448,10 @@ impl ApplicationHandler for App {
                                     let block = chunk.get(hit.local.0, hit.local.1, hit.local.2);
                                     chunk.set(hit.local.0, hit.local.1, hit.local.2, BlockType::Air);
                                     was_torch = block == BlockType::Torch;
+                                    // Furnace rotto: lo stato va perso (contenuti persi, v1)
+                                    if block == BlockType::Furnace {
+                                        self.world.remove_furnace((gx, gy, gz));
+                                    }
                                     if let Some(item) = drop_item(block) {
                                         self.inventory.add(item, 1);
                                     }
@@ -1258,20 +1470,30 @@ impl ApplicationHandler for App {
                                 self.remesh_dirty();
                             }
                         }
-                        // Destro: banco da lavoro -> griglia 3x3; altrimenti cibo o blocco
+                        // Destro: banco -> griglia 3x3; furnace -> pannello; altrimenti cibo o blocco
                         winit::event::MouseButton::Right => {
-                            // Click sul banco da lavoro: apre la griglia 3x3
-                            let mut on_table = false;
+                            // Click su banco da lavoro o furnace: rispettiva UI
+                            let mut table_hit = false;
+                            let mut furnace_hit = None;
                             if let Some(hit) = &block_hit {
                                 if let Some(chunk) =
                                     self.world.get(hit.chunk_pos.0, hit.chunk_pos.1)
                                 {
-                                    on_table = chunk.get(hit.local.0, hit.local.1, hit.local.2)
-                                        == BlockType::CraftingTable;
+                                    let b = chunk.get(hit.local.0, hit.local.1, hit.local.2);
+                                    table_hit = b == BlockType::CraftingTable;
+                                    if b == BlockType::Furnace {
+                                        furnace_hit = Some((
+                                            hit.chunk_pos.0 * CHUNK_SIZE as i32 + hit.local.0 as i32,
+                                            hit.local.1 as i32,
+                                            hit.chunk_pos.1 * CHUNK_SIZE as i32 + hit.local.2 as i32,
+                                        ));
+                                    }
                                 }
                             }
-                            if on_table {
+                            if table_hit {
                                 self.open_crafting(3);
+                            } else if let Some(pos) = furnace_hit {
+                                self.open_furnace(pos);
                             } else {
                             // Copia l'item: evita borrow di self.inventory mentre si consuma
                             let selected_item = self.inventory.selected_stack().map(|s| s.item);
@@ -1304,6 +1526,10 @@ impl ApplicationHandler for App {
                                             self.world.place_torch(px, py, pz);
                                         } else {
                                             self.world.refresh_light(px, py, pz);
+                                        }
+                                        // Furnace posato: stato vuoto nuovo
+                                        if block == BlockType::Furnace {
+                                            self.world.add_furnace((px, py, pz));
                                         }
                                         self.inventory.consume_selected(1);
                                         if let Some(s) = &mut self.sounds {
@@ -1550,6 +1776,62 @@ mod tests {
         let closed = app.build_hud_mesh(800, 600);
         app.crafting.open = true;
         app.crafting.size = 3;
+        let open = app.build_hud_mesh(800, 600);
+        assert!(open.vertices.len() > closed.vertices.len());
+    }
+
+    #[test]
+    fn furnace_layout_slots_fit_panel() {
+        let layout = furnace_layout(800.0, 600.0);
+        for r in [layout.input, layout.fuel, layout.output] {
+            assert!(r[0] >= layout.panel[0]
+                && r[0] + r[2] <= layout.panel[0] + layout.panel[2]);
+            assert!(r[1] >= layout.panel[1]
+                && r[1] + r[3] <= layout.panel[1] + layout.panel[3]);
+        }
+        // Gli slot verticali non si sovrappongono
+        assert!(layout.input[1] + layout.input[3] <= layout.fuel[1]);
+    }
+
+    #[test]
+    fn furnace_open_close_returns_held() {
+        let mut app = App::new();
+        app.inventory.slots = [None; inventory::HOTBAR_SIZE];
+        app.open_furnace((1, 2, 3));
+        assert_eq!(app.furnace_open, Some((1, 2, 3)));
+        assert!(app.world.furnaces.contains_key(&(1, 2, 3)));
+        app.furnace_held = Some(ItemStack { item: Item::Wood, count: 3 });
+        app.close_furnace();
+        assert!(app.furnace_open.is_none());
+        assert!(app
+            .inventory
+            .slots
+            .iter()
+            .any(|s| s.as_ref().map_or(false, |st| st.item == Item::Wood && st.count == 3)));
+    }
+
+    #[test]
+    fn furnace_ticks_smelt_and_hud_grows_when_open() {
+        let mut app = App::new();
+        app.scene = Scene::Playing;
+        app.mode = Mode::Creative;
+        let closed = app.build_hud_mesh(800, 600);
+
+        let pos = (5, 4, 5);
+        app.world.add_furnace(pos);
+        {
+            let st = app.world.furnaces.get_mut(&pos).unwrap();
+            st.input = Some(ItemStack { item: Item::Sand, count: 1 });
+            st.fuel = Some(ItemStack { item: Item::Wood, count: 1 });
+        }
+        app.world.tick_furnaces(SMELT_TIME);
+        {
+            let st = app.world.furnaces.get(&pos).unwrap();
+            assert_eq!(st.output, Some(ItemStack { item: Item::Glass, count: 1 }));
+            assert_eq!(st.input, None);
+        }
+
+        app.furnace_open = Some(pos);
         let open = app.build_hud_mesh(800, 600);
         assert!(open.vertices.len() > closed.vertices.len());
     }

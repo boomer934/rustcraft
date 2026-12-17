@@ -1,6 +1,7 @@
 // World: chunk map + generazione terreno con noise
 
 use crate::chunk::{BlockType, Chunk, CHUNK_SIZE};
+use crate::furnace::FurnaceState;
 use noise::{NoiseFn, Simplex};
 use std::collections::HashMap;
 
@@ -18,6 +19,8 @@ pub struct World {
     pub chunks: HashMap<ChunkPos, Chunk>,
     // Posizioni mondo di tutte le torce piazzate (per il refresh della luce)
     pub torches: Vec<(i32, i32, i32)>,
+    // Stato di ogni furnace piazzata (coordinate mondo): input/fuel/output/progress
+    pub furnaces: HashMap<(i32, i32, i32), FurnaceState>,
     simplex: Simplex,
 }
 
@@ -26,7 +29,25 @@ impl World {
         Self {
             chunks: HashMap::new(),
             torches: Vec::new(),
+            furnaces: HashMap::new(),
             simplex: Simplex::new(1337),
+        }
+    }
+
+    // Furnace: registra lo stato di una furnace appena piazzata
+    pub fn add_furnace(&mut self, pos: (i32, i32, i32)) {
+        self.furnaces.insert(pos, FurnaceState::new());
+    }
+
+    // Rimuove lo stato di una furnace (rotta: il contenuto si perde, v1)
+    pub fn remove_furnace(&mut self, pos: (i32, i32, i32)) {
+        self.furnaces.remove(&pos);
+    }
+
+    // Fa avanzare tutte le furnace (anche con la UI chiusa)
+    pub fn tick_furnaces(&mut self, dt: f32) {
+        for state in self.furnaces.values_mut() {
+            state.tick(dt);
         }
     }
 
@@ -42,7 +63,7 @@ impl World {
             let ly = y as usize;
             let lz = (z - cz as f32 * CHUNK_SIZE as f32) as usize;
             if lx < CHUNK_SIZE && ly < CHUNK_SIZE && lz < CHUNK_SIZE {
-                return chunk.get(lx, ly, lz).is_opaque();
+                return chunk.get(lx, ly, lz).is_solid();
             }
         }
         false

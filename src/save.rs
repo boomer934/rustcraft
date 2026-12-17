@@ -1,13 +1,15 @@
 // Salvataggio/caricamento mondo: bincode su file (slot singolo)
 
 use crate::chunk::{BlockType, Chunk, CHUNK_AREA};
+use crate::furnace::FurnaceState;
 use crate::inventory::{Inventory, Item, ItemStack, HOTBAR_SIZE, MAX_STACK};
 use crate::survival::Survival;
 use crate::world::{ChunkPos, World};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-pub const SAVE_VERSION: u32 = 1;
+// Versione 2: campo furnaces (layout bincode cambiato); i save v1 vengono rifiutati
+pub const SAVE_VERSION: u32 = 2;
 pub const SAVE_PATH: &str = "saves/world.rustcraft";
 
 // Un chunk serializzato: coordinate + blocchi/luce come byte flat
@@ -34,9 +36,16 @@ pub struct SaveData {
     pub hunger: f32,
     pub slots: Vec<(u8, u32)>, // (item id, count); id 255 = slot vuoto
     pub selected: usize,
+    // Furnace piazzate: (posizione, input, fuel, output, progress, burn_left)
+    pub furnaces: Vec<(
+        (i32, i32, i32),
+        (Option<(u8, u32)>, Option<(u8, u32)>, Option<(u8, u32)>, f32, f32),
+    )>,
 }
 
-// Item -> id numerico (1..5 allineati a BlockType, 6 = Porkchop, 7+ = item non-blocco/sand)
+// Item -> id numerico: 1..5 e 7..14 allineati a BlockType/Item; 6 = Porkchop.
+// Gli id si accodano in coda: i save vecchi restano leggibili (ma la versione
+// del formato va bumpata quando cambia il layout di SaveData).
 fn item_to_id(item: Item) -> u8 {
     match item {
         Item::Stone => 1,
@@ -49,6 +58,10 @@ fn item_to_id(item: Item) -> u8 {
         Item::Stick => 8,
         Item::CraftingTable => 9,
         Item::Sand => 10,
+        Item::Charcoal => 11,
+        Item::CookedPorkchop => 12,
+        Item::Glass => 13,
+        Item::Furnace => 14,
     }
 }
 
@@ -64,8 +77,21 @@ fn item_from_id(id: u8) -> Option<Item> {
         8 => Some(Item::Stick),
         9 => Some(Item::CraftingTable),
         10 => Some(Item::Sand),
+        11 => Some(Item::Charcoal),
+        12 => Some(Item::CookedPorkchop),
+        13 => Some(Item::Glass),
+        14 => Some(Item::Furnace),
         _ => None, // 255 e altri: slot vuoto
     }
+}
+
+// Stack <-> id per il salvataggio delle furnace
+fn stack_to_id(s: Option<ItemStack>) -> Option<(u8, u32)> {
+    s.map(|st| (item_to_id(st.item), st.count))
+}
+
+fn stack_from_id(v: Option<(u8, u32)>) -> Option<ItemStack> {
+    v.and_then(|(id, count)| item_from_id(id).map(|item| ItemStack { item, count }))
 }
 
 // Raccoglie lo stato corrente in un SaveData
@@ -97,6 +123,22 @@ pub fn collect_save(
             None => (255, 0),
         })
         .collect();
+    let furnaces = world
+        .furnaces
+        .iter()
+        .map(|(pos, st)| {
+            (
+                *pos,
+                (
+                    stack_to_id(st.input),
+                    stack_to_id(st.fuel),
+                    stack_to_id(st.output),
+                    st.progress,
+                    st.burn_left,
+                ),
+            )
+        })
+        .collect();
     SaveData {
         version: SAVE_VERSION,
         chunks,
@@ -110,6 +152,7 @@ pub fn collect_save(
         hunger: survival.hunger,
         slots,
         selected: inventory.selected,
+        furnaces,
     }
 }
 
@@ -127,6 +170,22 @@ impl SaveData {
             world.chunks.insert(ChunkPos(cs.cx, cs.cz), chunk);
         }
         world.torches = self.torches;
+        world.furnaces = self
+            .furnaces
+            .into_iter()
+            .map(|(pos, (input, fuel, output, progress, burn_left))| {
+                (
+                    pos,
+                    FurnaceState {
+                        input: stack_from_id(input),
+                        fuel: stack_from_id(fuel),
+                        output: stack_from_id(output),
+                        progress,
+                        burn_left,
+                    },
+                )
+            })
+            .collect();
     }
 
     // Applica inventario/sopravvivenza (borrow: chiamabile prima di apply())
@@ -180,6 +239,10 @@ mod tests {
         world.get_mut(0, 0).unwrap().set(3, 4, 5, BlockType::Stone);
         world.get_mut(1, 0).unwrap().set(2, 6, 7, BlockType::Torch);
         world.place_torch(18, 6, 7); // world coords = chunk (1,0) locale (2,6,7)
+        world.add_furnace((5, 4, 5));
+        world.furnaces.get_mut(&(5, 4, 5)).unwrap().input =
+            Some(ItemStack { item: Item::Sand, count: 3 });
+        world.furnaces.get_mut(&(5, 4, 5)).unwrap().burn_left = 7.5;
         let mut inv = Inventory::new();
         inv.slots[8] = None; // libera uno slot (quelli di default sono pieni a 64)
         inv.add(Item::Porkchop, 3);
@@ -205,6 +268,7 @@ mod tests {
         assert_eq!(loaded.player_pos, [8.0, 5.0, 8.0]);
         assert_eq!(loaded.world_time, 123.0);
         assert_eq!(loaded.torches, vec![(18, 6, 7)]);
+        assert_eq!(loaded.furnaces.len(), 1);
 
         let mut w2 = World::new();
         let mut inv2 = Inventory::new();
@@ -216,6 +280,13 @@ mod tests {
         assert_eq!(w2.get(0, 0).unwrap().get(3, 4, 5), BlockType::Stone);
         assert_eq!(w2.get(1, 0).unwrap().get(2, 6, 7), BlockType::Torch);
         assert_eq!(w2.torches, vec![(18, 6, 7)]);
+        // Furnace: stato completo dopo il roundtrip
+        let f = w2.furnaces.get(&(5, 4, 5)).expect("furnace persa nel roundtrip");
+        assert_eq!(f.input, Some(ItemStack { item: Item::Sand, count: 3 }));
+        assert_eq!(f.fuel, None);
+        assert_eq!(f.output, None);
+        assert_eq!(f.burn_left, 7.5);
+        assert_eq!(f.progress, 0.0);
 
         assert!(inv2
             .slots
