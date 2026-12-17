@@ -1,6 +1,6 @@
 // Player: posizione, velocità, collisioni AABB, gravità
 
-use crate::chunk::{BlockType, CHUNK_SIZE};
+use crate::chunk::CHUNK_SIZE;
 use crate::world::World;
 use glam::Vec3;
 
@@ -82,8 +82,8 @@ impl Player {
             let lz = (z - cz as f32 * CHUNK_SIZE as f32) as usize;
 
             if lx < CHUNK_SIZE && ly < CHUNK_SIZE && lz < CHUNK_SIZE {
-                let block = chunk.get(lx, ly, lz);
-                return block != BlockType::Air;
+                // Solo i blocchi opachi sono solidi (aria e torcia no)
+                return chunk.get(lx, ly, lz).is_opaque();
             }
         }
         false

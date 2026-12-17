@@ -13,6 +13,7 @@ mod survival;
 mod mob;
 mod drops;
 mod sound;
+mod save;
 
 use chunk::{BlockType, CHUNK_SIZE};
 use mesher::{block_color, mesh_chunk, Mesh, Vertex};
@@ -37,7 +38,7 @@ use winit::window::WindowAttributes;
 use pollster::block_on;
 
 fn main() {
-    println!("RustCraft v0.1.0 - Fase 3: mobs, drop e sound");
+    println!("RustCraft v0.1.0 - Fase 4: salvataggio/caricamento mondo");
 
     let event_loop = EventLoop::new().unwrap();
     let mut app = App::new();
@@ -65,6 +66,7 @@ struct App {
     drops: Vec<Drop>,
     rng: Rng,
     sounds: Option<Sounds>,
+    save_timer: f32,
 }
 
 // Ciclo giorno/notte: durata un giorno completo in secondi
@@ -92,6 +94,7 @@ impl App {
             drops: Vec::new(),
             rng: Rng::new(12345),
             sounds: None,
+            save_timer: 0.0,
         }
     }
 
@@ -114,6 +117,51 @@ impl App {
                 renderer.upload_mesh(&mesh);
             }
         }
+    }
+
+    // Salvataggio su file bincode (path configurabile via save_game_to per i test)
+    fn save_game(&self) {
+        self.save_game_to(save::SAVE_PATH);
+    }
+
+    fn save_game_to(&self, path: &str) {
+        let data = save::collect_save(
+            &self.world,
+            [
+                self.player.position.x,
+                self.player.position.y,
+                self.player.position.z,
+            ],
+            self.camera.yaw,
+            self.camera.pitch,
+            [self.spawn.x, self.spawn.y, self.spawn.z],
+            self.world_time,
+            &self.survival,
+            &self.inventory,
+        );
+        if let Err(e) = save::write_save(path, &data) {
+            eprintln!("Salvataggio fallito: {e}");
+        }
+    }
+
+    // Caricamento: true se il salvataggio esiste ed e' stato applicato
+    fn load_game(&mut self) -> bool {
+        self.load_game_from(save::SAVE_PATH)
+    }
+
+    fn load_game_from(&mut self, path: &str) -> bool {
+        let Some(data) = save::read_save(path) else {
+            return false;
+        };
+        data.apply_stats(&mut self.inventory, &mut self.survival);
+        self.player.position = glam::Vec3::from(data.player_pos);
+        self.player.velocity = glam::Vec3::ZERO;
+        self.camera.yaw = data.cam_yaw;
+        self.camera.pitch = data.cam_pitch;
+        self.spawn = glam::Vec3::from(data.spawn);
+        self.world_time = data.world_time;
+        data.apply(&mut self.world); // ultimo consumo: chunk + torches
+        true
     }
 
     // Mesh HUD: hotbar in basso al centro, quadranti in NDC (px -> NDC: x=2*px/w-1, y=1-2*py/h)
@@ -193,6 +241,13 @@ impl App {
 
         // Ciclo giorno/notte
         self.world_time += dt;
+
+        // Autosave periodico (ogni 30 s)
+        self.save_timer += dt;
+        if self.save_timer >= 30.0 {
+            self.save_timer = 0.0;
+            self.save_game();
+        }
 
         // Morto: congela il player, R per respawn
         if self.survival.dead {
@@ -398,11 +453,13 @@ impl ApplicationHandler for App {
             // Audio (muto se non c'e' device)
             self.sounds = Sounds::new();
 
-            // Genera mondo collinare e spawn sulla superficie
-            self.world.ensure_loaded(0.0, 0.0, 2);
-            let surf = self.world.surface_height(8.0, 8.0);
-            self.spawn = glam::Vec3::new(8.0, surf as f32 + 1.0, 8.0);
-            self.player.position = self.spawn;
+            // Carica il salvataggio se esiste, altrimenti genera mondo nuovo
+            if !self.load_game() {
+                self.world.ensure_loaded(0.0, 0.0, 2);
+                let surf = self.world.surface_height(8.0, 8.0);
+                self.spawn = glam::Vec3::new(8.0, surf as f32 + 1.0, 8.0);
+                self.player.position = self.spawn;
+            }
 
             // Mesha e uploada chunks
             if let Some(renderer) = &mut self.renderer {
@@ -422,6 +479,7 @@ impl ApplicationHandler for App {
     ) {
         match event {
             WindowEvent::CloseRequested => {
+                self.save_game();
                 event_loop.exit();
             }
             WindowEvent::RedrawRequested => {
@@ -639,6 +697,36 @@ impl ApplicationHandler for App {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_save_load_roundtrip() {
+        let path = std::env::temp_dir()
+            .join("rustcraft_app_roundtrip.rustcraft")
+            .to_str()
+            .unwrap()
+            .to_string();
+        std::fs::remove_file(&path).ok();
+
+        let mut app = App::new();
+        app.world.ensure_loaded(0.0, 0.0, 1);
+        app.player.position = glam::Vec3::new(8.0, 6.0, 8.0);
+        app.camera.yaw = 90.0;
+        app.world_time = 42.0;
+        app.save_game_to(&path);
+
+        let mut app2 = App::new();
+        assert!(app2.load_game_from(&path));
+        assert_eq!(app2.world.chunks.len(), app.world.chunks.len());
+        assert_eq!(app2.world_time, 42.0);
+        assert_eq!(app2.player.position, app.player.position);
+        assert_eq!(app2.camera.yaw, 90.0);
+        std::fs::remove_file(&path).ok();
     }
 }
 
