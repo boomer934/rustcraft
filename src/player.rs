@@ -87,8 +87,8 @@ impl Player {
             let lz = (z - cz as f32 * CHUNK_SIZE as f32) as usize;
 
             if lx < CHUNK_SIZE && ly < CHUNK_SIZE && lz < CHUNK_SIZE {
-                // Solo i blocchi opachi sono solidi (aria e torcia no)
-                return chunk.get(lx, ly, lz).is_opaque();
+                // Solidi: opachi + vetro (aria e torcia no)
+                return chunk.get(lx, ly, lz).is_solid();
             }
         }
         false
