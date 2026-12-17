@@ -13,6 +13,9 @@ pub enum Item {
     Wood,
     Torch,
     Porkchop,
+    Planks,
+    Stick,
+    CraftingTable,
 }
 
 impl Item {
@@ -25,6 +28,9 @@ impl Item {
             Item::Wood => Some(BlockType::Wood),
             Item::Torch => Some(BlockType::Torch),
             Item::Porkchop => None,
+            Item::Planks => Some(BlockType::Planks),
+            Item::Stick => None, // non posizionabile
+            Item::CraftingTable => Some(BlockType::CraftingTable),
         }
     }
 

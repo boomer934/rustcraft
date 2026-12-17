@@ -12,6 +12,8 @@ pub enum BlockType {
     Wood = 4,
     Torch = 5,
     Leaves = 6,
+    Planks = 7,
+    CraftingTable = 8,
 }
 
 impl BlockType {
@@ -23,6 +25,8 @@ impl BlockType {
             4 => Self::Wood,
             5 => Self::Torch,
             6 => Self::Leaves,
+            7 => Self::Planks,
+            8 => Self::CraftingTable,
             _ => Self::Air,
         }
     }
@@ -35,7 +39,13 @@ impl BlockType {
     pub fn is_opaque(self) -> bool {
         matches!(
             self,
-            Self::Stone | Self::Grass | Self::Dirt | Self::Wood | Self::Leaves
+            Self::Stone
+                | Self::Grass
+                | Self::Dirt
+                | Self::Wood
+                | Self::Leaves
+                | Self::Planks
+                | Self::CraftingTable
         )
     }
 

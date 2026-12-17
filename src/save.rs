@@ -45,6 +45,9 @@ fn item_to_id(item: Item) -> u8 {
         Item::Wood => 4,
         Item::Torch => 5,
         Item::Porkchop => 6,
+        Item::Planks => 7,
+        Item::Stick => 8,
+        Item::CraftingTable => 9,
     }
 }
 
@@ -56,6 +59,9 @@ fn item_from_id(id: u8) -> Option<Item> {
         4 => Some(Item::Wood),
         5 => Some(Item::Torch),
         6 => Some(Item::Porkchop),
+        7 => Some(Item::Planks),
+        8 => Some(Item::Stick),
+        9 => Some(Item::CraftingTable),
         _ => None, // 255 e altri: slot vuoto
     }
 }

@@ -25,6 +25,8 @@ pub fn block_color(block: BlockType) -> [f32; 3] {
         BlockType::Wood => [0.8, 0.6, 0.3],
         BlockType::Torch => [0.95, 0.8, 0.25],
         BlockType::Leaves => [0.2, 0.55, 0.15],
+        BlockType::Planks => [0.72, 0.52, 0.28],
+        BlockType::CraftingTable => [0.6, 0.42, 0.22],
     }
 }
 

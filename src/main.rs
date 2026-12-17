@@ -15,6 +15,7 @@ mod drops;
 mod sound;
 mod save;
 mod ui;
+mod crafting;
 
 use chunk::{BlockType, CHUNK_SIZE};
 use mesher::{block_color, mesh_chunk, Mesh, Vertex};
@@ -683,10 +684,11 @@ impl App {
     }
 }
 
-// Colore HUD/mesh di un item: blocco -> colore del blocco, cibo -> rosa
+// Colore HUD/mesh di un item: blocco -> colore del blocco, item speciali -> colore proprio
 fn item_color(item: Item) -> [f32; 3] {
     match item.block() {
         Some(b) => block_color(b),
+        None if item == Item::Stick => [0.6, 0.45, 0.25],
         None => [0.95, 0.6, 0.6], // porkchop
     }
 }
@@ -700,6 +702,8 @@ fn drop_item(block: BlockType) -> Option<Item> {
         BlockType::Wood => Some(Item::Wood),
         BlockType::Torch => Some(Item::Torch),
         BlockType::Leaves => None, // le foglie non dropano (come in Minecraft)
+        BlockType::Planks => Some(Item::Planks),
+        BlockType::CraftingTable => Some(Item::CraftingTable),
         BlockType::Air => None,
     }
 }
