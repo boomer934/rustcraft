@@ -5,7 +5,7 @@
 - [x] Ciclo giorno/notte (sky color + luce)
 - [ ] Illuminazione block light/torce (sky light gia fatta)
 - [x] Mobs base (spawn, AI wander, rendering, drop, interazione)
-- [ ] Suoni (step, break/place, ambient)
+- [x] Suoni (step, break/place, cibo, versi mob) — ambient pending
 
 ## Fase 4 - Polish
 - [ ] Menu completo (main/pausa/opzioni/selezione mondo/creazione)
