@@ -11,6 +11,7 @@ pub enum Item {
     Grass,
     Dirt,
     Wood,
+    Torch,
     Porkchop,
 }
 
@@ -22,6 +23,7 @@ impl Item {
             Item::Grass => Some(BlockType::Grass),
             Item::Dirt => Some(BlockType::Dirt),
             Item::Wood => Some(BlockType::Wood),
+            Item::Torch => Some(BlockType::Torch),
             Item::Porkchop => None,
         }
     }
@@ -55,7 +57,7 @@ impl Inventory {
                 mk(Item::Grass),
                 mk(Item::Dirt),
                 mk(Item::Wood),
-                mk(Item::Stone),
+                mk(Item::Torch),
             ],
             selected: 0,
         }

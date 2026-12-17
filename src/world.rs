@@ -9,6 +9,8 @@ pub struct ChunkPos(pub i32, pub i32); // (cx, cz)
 
 pub struct World {
     pub chunks: HashMap<ChunkPos, Chunk>,
+    // Posizioni mondo di tutte le torce piazzate (per il refresh della luce)
+    pub torches: Vec<(i32, i32, i32)>,
     simplex: Simplex,
 }
 
@@ -16,6 +18,7 @@ impl World {
     pub fn new() -> Self {
         Self {
             chunks: HashMap::new(),
+            torches: Vec::new(),
             simplex: Simplex::new(1337),
         }
     }
@@ -32,7 +35,7 @@ impl World {
             let ly = y as usize;
             let lz = (z - cz as f32 * CHUNK_SIZE as f32) as usize;
             if lx < CHUNK_SIZE && ly < CHUNK_SIZE && lz < CHUNK_SIZE {
-                return chunk.get(lx, ly, lz) != BlockType::Air;
+                return chunk.get(lx, ly, lz).is_opaque();
             }
         }
         false
@@ -109,7 +112,7 @@ impl World {
             let lx = (wx - cx as f32 * CHUNK_SIZE as f32) as usize;
             let lz = (wz - cz as f32 * CHUNK_SIZE as f32) as usize;
             for y in (0..CHUNK_SIZE).rev() {
-                if chunk.get(lx, y, lz) != BlockType::Air {
+                if chunk.get(lx, y, lz).is_opaque() {
                     return y as i32;
                 }
             }
@@ -125,6 +128,121 @@ impl World {
         self.chunks.get_mut(&ChunkPos(cx, cz))
     }
 
+    // Propagazione BFS della block light da una sorgente (coordinate mondo).
+    // La luce attraversa i voxel non opachi e scende di 1 per ogni passo.
+    pub fn propagate_light(&mut self, sx: i32, sy: i32, sz: i32, level: u8) {
+        const CS: i32 = CHUNK_SIZE as i32;
+        // La luce vive solo nel layer di chunk y 0..16
+        if sy < 0 || sy >= CS {
+            return;
+        }
+        let mut queue: Vec<(i32, i32, i32, u8)> = Vec::new();
+        // Sorgente: marca il voxel stesso col livello di emissione
+        if let Some(chunk) = self.get_mut(sx.div_euclid(CS), sz.div_euclid(CS)) {
+            let lx = sx.rem_euclid(CS) as usize;
+            let lz = sz.rem_euclid(CS) as usize;
+            if level > chunk.get_light(lx, sy as usize, lz) {
+                chunk.set_light(lx, sy as usize, lz, level);
+                queue.push((sx, sy, sz, level));
+            }
+        }
+        while let Some((x, y, z, l)) = queue.pop() {
+            if l <= 1 {
+                continue;
+            }
+            let nl = l - 1;
+            for (dx, dy, dz) in [
+                (1, 0, 0), (-1, 0, 0),
+                (0, 1, 0), (0, -1, 0),
+                (0, 0, 1), (0, 0, -1),
+            ] {
+                let (nx, ny, nz) = (x + dx, y + dy, z + dz);
+                if ny < 0 || ny >= CS {
+                    continue;
+                }
+                let (ncx, ncz) = (nx.div_euclid(CS), nz.div_euclid(CS));
+                // Chunk non caricato: la luce non passa (verra' riseminata al caricamento futuro)
+                let Some(chunk) = self.get_mut(ncx, ncz) else { continue };
+                let lx = nx.rem_euclid(CS) as usize;
+                let ly = ny as usize;
+                let lz = nz.rem_euclid(CS) as usize;
+                // La luce non attraversa blocchi opachi
+                if chunk.get(lx, ly, lz).is_opaque() {
+                    continue;
+                }
+                if chunk.get_light(lx, ly, lz) >= nl {
+                    continue;
+                }
+                chunk.set_light(lx, ly, lz, nl);
+                queue.push((nx, ny, nz, nl));
+            }
+        }
+    }
+
+    // Piazza una torcia: la aggiungi alla lista e propaga la sua luce
+    pub fn place_torch(&mut self, wx: i32, wy: i32, wz: i32) {
+        self.torches.push((wx, wy, wz));
+        self.propagate_light(wx, wy, wz, 14);
+    }
+
+    // C'e' una torcia entro 28 voxel da (px,py,pz)? (15 raggio clear + 13 portata luce)
+    fn torch_near(&self, px: i32, py: i32, pz: i32) -> bool {
+        self.torches.iter().any(|&(tx, ty, tz)| {
+            (tx - px).abs() <= 28 && (ty - py).abs() <= 28 && (tz - pz).abs() <= 28
+        })
+    }
+
+    // Azzera il block light in un cube +-15 attorno a (px,py,pz), y dentro 0..16
+    fn clear_light_around(&mut self, px: i32, py: i32, pz: i32) {
+        const CS: i32 = CHUNK_SIZE as i32;
+        let y0 = (py - 15).max(0);
+        let y1 = (py + 15).min(CS - 1);
+        for x in px - 15..=px + 15 {
+            for z in pz - 15..=pz + 15 {
+                let (cx, cz) = (x.div_euclid(CS), z.div_euclid(CS));
+                let Some(chunk) = self.get_mut(cx, cz) else { continue };
+                let lx = x.rem_euclid(CS) as usize;
+                let lz = z.rem_euclid(CS) as usize;
+                for y in y0..=y1 {
+                    chunk.set_light(lx, y as usize, lz, 0);
+                }
+            }
+        }
+    }
+
+    // Risemina la luce di tutte le torce entro 28 da (px,py,pz)
+    fn reseed_torches_around(&mut self, px: i32, py: i32, pz: i32) {
+        let seeds: Vec<(i32, i32, i32)> = self
+            .torches
+            .iter()
+            .copied()
+            .filter(|&(tx, ty, tz)| {
+                (tx - px).abs() <= 28 && (ty - py).abs() <= 28 && (tz - pz).abs() <= 28
+            })
+            .collect();
+        for (tx, ty, tz) in seeds {
+            self.propagate_light(tx, ty, tz, 14);
+        }
+    }
+
+    // Rimozione torcia: togila dalla lista, azzera la sua luce e risemina le altre vicine
+    pub fn remove_torch(&mut self, wx: i32, wy: i32, wz: i32) {
+        self.torches.retain(|t| *t != (wx, wy, wz));
+        self.clear_light_around(wx, wy, wz);
+        self.reseed_torches_around(wx, wy, wz);
+    }
+
+    // Dopo ogni modifica al mondo (blocco piazzato o rotto): se una torcia
+    // vicina influisce sulla luce della zona, azzera il block light in un
+    // cube +-15 attorno alla modifica e risemina le torce entro 28.
+    pub fn refresh_light(&mut self, px: i32, py: i32, pz: i32) {
+        if self.torches.is_empty() || !self.torch_near(px, py, pz) {
+            return;
+        }
+        self.clear_light_around(px, py, pz);
+        self.reseed_torches_around(px, py, pz);
+    }
+
     // Genera chunks in un radius attorno a (px, pz) in coordinate mondo
     pub fn ensure_loaded(&mut self, px: f32, pz: f32, radius: i32) {
         let cx = (px / CHUNK_SIZE as f32).floor() as i32;
@@ -135,5 +253,59 @@ impl World {
                 self.get_or_generate(cx + dx, cz + dz);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Due chunk vuoti adiacenti lungo x: (0,0) e (1,0)
+    fn world_with_chunks() -> World {
+        let mut w = World::new();
+        w.chunks.insert(ChunkPos(0, 0), Chunk::new());
+        w.chunks.insert(ChunkPos(1, 0), Chunk::new());
+        w
+    }
+
+    #[test]
+    fn torch_light_propagates_and_attenuates() {
+        let mut w = world_with_chunks();
+        w.place_torch(4, 5, 4);
+        let c0 = w.get(0, 0).unwrap();
+        let c1 = w.get(1, 0).unwrap();
+        assert_eq!(c0.get_light(4, 5, 4), 14); // sorgente
+        assert_eq!(c0.get_light(5, 5, 4), 13);
+        assert_eq!(c0.get_light(6, 5, 4), 12);
+        // Attraversa il confine: x mondo 16 = locale 0 del chunk (1,0)
+        assert_eq!(c1.get_light(0, 5, 4), 2);
+        assert_eq!(c1.get_light(1, 5, 4), 1);
+        assert_eq!(c1.get_light(2, 5, 4), 0); // 14 - 14 passi = 0, non propagata
+    }
+
+    #[test]
+    fn opaque_blocks_light() {
+        let mut w = world_with_chunks();
+        w.get_mut(0, 0).unwrap().set(5, 5, 4, BlockType::Stone);
+        w.place_torch(4, 5, 4);
+        let c0 = w.get(0, 0).unwrap();
+        assert_eq!(c0.get_light(4, 5, 4), 14); // sorgente
+        assert_eq!(c0.get_light(5, 5, 4), 0); // il stone blocca: mai illuminato
+        assert_eq!(c0.get_light(3, 5, 4), 13); // l'altro lato continua a funzionare
+    }
+
+    #[test]
+    fn remove_torch_clears_and_reseeds() {
+        let mut w = world_with_chunks();
+        w.place_torch(4, 5, 4);
+        w.place_torch(20, 5, 4); // seconda torcia: deve essere riseminata dopo la rimozione
+        w.remove_torch(4, 5, 4);
+        let c0 = w.get(0, 0).unwrap();
+        let c1 = w.get(1, 0).unwrap();
+        assert_eq!(c0.get_light(4, 5, 4), 0); // luce della torcia rimossa cancellata
+        assert_eq!(c0.get_light(6, 5, 4), 0);
+        assert_eq!(c1.get_light(0, 5, 4), 0);
+        assert_eq!(c1.get_light(4, 5, 4), 14); // torcia vicina (world 20) riseminata
+        assert_eq!(w.torches, vec![(20, 5, 4)]);
     }
 }

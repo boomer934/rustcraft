@@ -109,8 +109,8 @@ impl App {
     fn remesh_all(&mut self) {
         if let Some(renderer) = &mut self.renderer {
             renderer.clear_meshes();
-            for chunk in self.world.chunks.values() {
-                let mesh = mesh_chunk(chunk);
+            for (pos, chunk) in self.world.chunks.iter() {
+                let mesh = mesh_chunk(chunk, &self.world, pos.0, pos.1);
                 renderer.upload_mesh(&mesh);
             }
         }
@@ -373,6 +373,7 @@ fn drop_item(block: BlockType) -> Option<Item> {
         BlockType::Grass => Some(Item::Dirt),
         BlockType::Dirt => Some(Item::Dirt),
         BlockType::Wood => Some(Item::Wood),
+        BlockType::Torch => Some(Item::Torch),
         BlockType::Air => None,
     }
 }
@@ -405,8 +406,8 @@ impl ApplicationHandler for App {
 
             // Mesha e uploada chunks
             if let Some(renderer) = &mut self.renderer {
-                for (_, chunk) in &self.world.chunks {
-                    let mesh = mesh_chunk(chunk);
+                for (pos, chunk) in self.world.chunks.iter() {
+                    let mesh = mesh_chunk(chunk, &self.world, pos.0, pos.1);
                     renderer.upload_mesh(&mesh);
                 }
             }
@@ -547,12 +548,24 @@ impl ApplicationHandler for App {
                                     s.pig_hurt();
                                 }
                             } else if let Some(hit) = block_hit {
+                                let gx = hit.chunk_pos.0 * CHUNK_SIZE as i32 + hit.local.0 as i32;
+                                let gy = hit.local.1 as i32;
+                                let gz = hit.chunk_pos.1 * CHUNK_SIZE as i32 + hit.local.2 as i32;
+                                let mut was_torch = false;
                                 if let Some(chunk) = self.world.get_mut(hit.chunk_pos.0, hit.chunk_pos.1) {
                                     let block = chunk.get(hit.local.0, hit.local.1, hit.local.2);
                                     chunk.set(hit.local.0, hit.local.1, hit.local.2, BlockType::Air);
+                                    was_torch = block == BlockType::Torch;
                                     if let Some(item) = drop_item(block) {
                                         self.inventory.add(item, 1);
                                     }
+                                }
+                                // Luce: remove_torch gestisce lista + clear + reseed;
+                                // gli altri blocchi possono ostruire luce passata -> refresh
+                                if was_torch {
+                                    self.world.remove_torch(gx, gy, gz);
+                                } else {
+                                    self.world.refresh_light(gx, gy, gz);
                                 }
                                 if let Some(s) = &mut self.sounds {
                                     s.break_block();
@@ -586,6 +599,13 @@ impl ApplicationHandler for App {
                                             let lx = px.rem_euclid(CHUNK_SIZE as i32) as usize;
                                             let lz = pz.rem_euclid(CHUNK_SIZE as i32) as usize;
                                             chunk.set(lx, py as usize, lz, block);
+                                        }
+                                        // Luce: la torcia si illumina da sola; gli altri
+                                        // blocchi possono ostruire luce passata -> refresh
+                                        if block == BlockType::Torch {
+                                            self.world.place_torch(px, py, pz);
+                                        } else {
+                                            self.world.refresh_light(px, py, pz);
                                         }
                                         self.inventory.consume_selected(1);
                                         if let Some(s) = &mut self.sounds {

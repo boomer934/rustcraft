@@ -10,6 +10,7 @@ pub enum BlockType {
     Grass = 2,
     Dirt = 3,
     Wood = 4,
+    Torch = 5,
 }
 
 impl BlockType {
@@ -19,6 +20,7 @@ impl BlockType {
             2 => Self::Grass,
             3 => Self::Dirt,
             4 => Self::Wood,
+            5 => Self::Torch,
             _ => Self::Air,
         }
     }
@@ -26,10 +28,25 @@ impl BlockType {
     pub fn as_u8(self) -> u8 {
         self as u8
     }
+
+    // Un blocco opaco blocca la luce e la collisione; aria e torcia la attraversano
+    pub fn is_opaque(self) -> bool {
+        matches!(self, Self::Stone | Self::Grass | Self::Dirt | Self::Wood)
+    }
+
+    // Livello di luce emesso dal blocco (0 = none)
+    pub fn light_emission(self) -> u8 {
+        match self {
+            Self::Torch => 14,
+            _ => 0,
+        }
+    }
 }
 
 pub struct Chunk {
     pub blocks: Box<[BlockType; CHUNK_AREA]>,
+    // Block light per voxel (0 = nessuna luce block, 1..15 = livello)
+    pub block_light: Box<[u8; CHUNK_AREA]>,
     pub dirty: bool,
 }
 
@@ -37,6 +54,7 @@ impl Chunk {
     pub fn new() -> Self {
         Self {
             blocks: Box::new([BlockType::Air; CHUNK_AREA]),
+            block_light: Box::new([0u8; CHUNK_AREA]),
             dirty: true,
         }
     }
@@ -53,6 +71,14 @@ impl Chunk {
     pub fn set(&mut self, x: usize, y: usize, z: usize, block: BlockType) {
         self.blocks[Self::index(x, y, z)] = block;
         self.dirty = true;
+    }
+
+    pub fn get_light(&self, x: usize, y: usize, z: usize) -> u8 {
+        self.block_light[Self::index(x, y, z)]
+    }
+
+    pub fn set_light(&mut self, x: usize, y: usize, z: usize, level: u8) {
+        self.block_light[Self::index(x, y, z)] = level;
     }
 
     pub fn generate_flat(&mut self) {
