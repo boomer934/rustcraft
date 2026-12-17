@@ -8,17 +8,18 @@ use crate::world::{ChunkPos, World};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-// Versione 2: campo furnaces (layout bincode cambiato); i save v1 vengono rifiutati
-pub const SAVE_VERSION: u32 = 2;
+// Versione 3: campo levels nei chunk (fluidi); i save v1/v2 vengono rifiutati
+pub const SAVE_VERSION: u32 = 3;
 pub const SAVE_PATH: &str = "saves/world.rustcraft";
 
-// Un chunk serializzato: coordinate + blocchi/luce come byte flat
+// Un chunk serializzato: coordinate + blocchi/luce/levels come byte flat
 #[derive(Serialize, Deserialize)]
 pub struct ChunkSave {
     pub cx: i32,
     pub cz: i32,
     pub blocks: Vec<u8>, // CHUNK_AREA elementi, BlockType::as_u8
     pub light: Vec<u8>,  // CHUNK_AREA elementi
+    pub levels: Vec<u8>, // CHUNK_AREA elementi, livello fluido (0 = non fluido)
 }
 
 // Stato completo del mondo al momento del salvataggio
@@ -113,6 +114,7 @@ pub fn collect_save(
             cz: pos.1,
             blocks: chunk.blocks.iter().map(|b| b.as_u8()).collect(),
             light: chunk.block_light.to_vec(),
+            levels: chunk.levels.to_vec(),
         })
         .collect();
     let slots = inventory
@@ -165,6 +167,7 @@ impl SaveData {
             let chunk = Chunk {
                 blocks: Box::new(std::array::from_fn(|i| BlockType::from_u8(cs.blocks[i]))),
                 block_light: Box::new(std::array::from_fn(|i| cs.light[i])),
+                levels: Box::new(std::array::from_fn(|i| cs.levels[i])),
                 dirty: true,
             };
             world.chunks.insert(ChunkPos(cs.cx, cs.cz), chunk);
@@ -220,7 +223,11 @@ pub fn read_save(path: impl AsRef<Path>) -> Option<SaveData> {
     if data
         .chunks
         .iter()
-        .any(|c| c.blocks.len() != CHUNK_AREA || c.light.len() != CHUNK_AREA)
+        .any(|c| {
+            c.blocks.len() != CHUNK_AREA
+                || c.light.len() != CHUNK_AREA
+                || c.levels.len() != CHUNK_AREA
+        })
     {
         return None;
     }
@@ -238,6 +245,8 @@ mod tests {
         world.chunks.insert(ChunkPos(1, 0), Chunk::new());
         world.get_mut(0, 0).unwrap().set(3, 4, 5, BlockType::Stone);
         world.get_mut(1, 0).unwrap().set(2, 6, 7, BlockType::Torch);
+        // Fluido: acqua sorgente con livello 8 (il roundtrip deve preservarlo)
+        world.get_mut(0, 0).unwrap().set_fluid(2, 3, 2, BlockType::Water, 8);
         world.place_torch(18, 6, 7); // world coords = chunk (1,0) locale (2,6,7)
         world.add_furnace((5, 4, 5));
         world.furnaces.get_mut(&(5, 4, 5)).unwrap().input =
@@ -279,6 +288,9 @@ mod tests {
         assert_eq!(w2.chunks.len(), 2);
         assert_eq!(w2.get(0, 0).unwrap().get(3, 4, 5), BlockType::Stone);
         assert_eq!(w2.get(1, 0).unwrap().get(2, 6, 7), BlockType::Torch);
+        // Fluido: blocco e livello dopo il roundtrip
+        assert_eq!(w2.get(0, 0).unwrap().get(2, 3, 2), BlockType::Water);
+        assert_eq!(w2.get(0, 0).unwrap().get_level(2, 3, 2), 8);
         assert_eq!(w2.torches, vec![(18, 6, 7)]);
         // Furnace: stato completo dopo il roundtrip
         let f = w2.furnaces.get(&(5, 4, 5)).expect("furnace persa nel roundtrip");

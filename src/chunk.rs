@@ -17,6 +17,8 @@ pub enum BlockType {
     Sand = 9,
     Furnace = 10,
     Glass = 11,
+    Water = 12,
+    Lava = 13,
 }
 
 impl BlockType {
@@ -33,6 +35,8 @@ impl BlockType {
             9 => Self::Sand,
             10 => Self::Furnace,
             11 => Self::Glass,
+            12 => Self::Water,
+            13 => Self::Lava,
             _ => Self::Air,
         }
     }
@@ -63,6 +67,12 @@ impl BlockType {
         self.is_opaque() || self == Self::Glass
     }
 
+    // I fluidi (acqua/lava) non sono ne' opachi ne' solidi: la luce li
+    // attraversa, il player ci nuota dentro, il raycast li traverse
+    pub fn is_fluid(self) -> bool {
+        matches!(self, Self::Water | Self::Lava)
+    }
+
     // Livello di luce emesso dal blocco (0 = none)
     pub fn light_emission(self) -> u8 {
         match self {
@@ -76,6 +86,9 @@ pub struct Chunk {
     pub blocks: Box<[BlockType; CHUNK_AREA]>,
     // Block light per voxel (0 = nessuna luce block, 1..15 = livello)
     pub block_light: Box<[u8; CHUNK_AREA]>,
+    // Livello fluido per voxel: 0 = non fluido, 1..7 = in scorrimento,
+    // 8 = sorgente. Valido solo dove blocks e' Water/Lava.
+    pub levels: Box<[u8; CHUNK_AREA]>,
     pub dirty: bool,
 }
 
@@ -84,6 +97,7 @@ impl Chunk {
         Self {
             blocks: Box::new([BlockType::Air; CHUNK_AREA]),
             block_light: Box::new([0u8; CHUNK_AREA]),
+            levels: Box::new([0u8; CHUNK_AREA]),
             dirty: true,
         }
     }
@@ -98,7 +112,23 @@ impl Chunk {
     }
 
     pub fn set(&mut self, x: usize, y: usize, z: usize, block: BlockType) {
-        self.blocks[Self::index(x, y, z)] = block;
+        let idx = Self::index(x, y, z);
+        self.blocks[idx] = block;
+        // Il livello fluido segue il blocco: un fluido piazzato via set()
+        // nasce sorgente (8), un blocco non fluido azzera il livello
+        self.levels[idx] = if block.is_fluid() { 8 } else { 0 };
+        self.dirty = true;
+    }
+
+    pub fn get_level(&self, x: usize, y: usize, z: usize) -> u8 {
+        self.levels[Self::index(x, y, z)]
+    }
+
+    // Piazza un fluido con il suo livello (usato da generazione e flow sim)
+    pub fn set_fluid(&mut self, x: usize, y: usize, z: usize, block: BlockType, level: u8) {
+        let idx = Self::index(x, y, z);
+        self.blocks[idx] = block;
+        self.levels[idx] = level;
         self.dirty = true;
     }
 

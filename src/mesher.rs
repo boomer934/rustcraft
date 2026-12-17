@@ -30,6 +30,8 @@ pub fn block_color(block: BlockType) -> [f32; 3] {
         BlockType::Sand => [0.85, 0.75, 0.45],
         BlockType::Furnace => [0.4, 0.4, 0.45],
         BlockType::Glass => [0.7, 0.85, 0.95],
+        BlockType::Water => [0.2, 0.45, 0.85],
+        BlockType::Lava => [0.9, 0.35, 0.05],
     }
 }
 
@@ -55,14 +57,14 @@ pub fn mesh_chunk(chunk: &Chunk, world: &World, cx: i32, cz: i32) -> Mesh {
     let ox = cx * cs;
     let oz = cz * cs;
 
-    // Voxel in coordinate mondo: (blocco, block light, sky light).
+    // Voxel in coordinate mondo: (blocco, block light, sky light, livello fluido).
     // Fast path dentro il chunk; world per i voxel di confine.
-    let neighbor = |gx: i32, gy: i32, gz: i32| -> (BlockType, u8, bool) {
+    let neighbor = |gx: i32, gy: i32, gz: i32| -> (BlockType, u8, bool, u8) {
         if gy < 0 {
-            return (BlockType::Stone, 0, false); // sotto il mondo: solido, buio
+            return (BlockType::Stone, 0, false, 0); // sotto il mondo: solido, buio
         }
         if gy >= cs {
-            return (BlockType::Air, 0, true); // sopra il mondo: aria illuminata
+            return (BlockType::Air, 0, true, 0); // sopra il mondo: aria illuminata
         }
         let gyu = gy as usize;
         let lx = gx - ox;
@@ -72,7 +74,8 @@ pub fn mesh_chunk(chunk: &Chunk, world: &World, cx: i32, cz: i32) -> Mesh {
             let b = chunk.get(lx, gyu, lz);
             let bl = chunk.get_light(lx, gyu, lz);
             let sky = is_lit(chunk, lx, gyu, lz);
-            (b, bl, sky)
+            let fl = if b.is_fluid() { chunk.get_level(lx, gyu, lz) } else { 0 };
+            (b, bl, sky, fl)
         } else {
             let ncx = gx.div_euclid(cs);
             let ncz = gz.div_euclid(cs);
@@ -83,10 +86,11 @@ pub fn mesh_chunk(chunk: &Chunk, world: &World, cx: i32, cz: i32) -> Mesh {
                     let b = c.get(lx, gyu, lz);
                     let bl = c.get_light(lx, gyu, lz);
                     let sky = is_lit(c, lx, gyu, lz);
-                    (b, bl, sky)
+                    let fl = if b.is_fluid() { c.get_level(lx, gyu, lz) } else { 0 };
+                    (b, bl, sky, fl)
                 }
                 // Chunk non caricato: tratta come aria (semplifica i confini del mondo)
-                None => (BlockType::Air, 0, true),
+                None => (BlockType::Air, 0, true, 0),
             }
         }
     };
@@ -117,7 +121,48 @@ pub fn mesh_chunk(chunk: &Chunk, world: &World, cx: i32, cz: i32) -> Mesh {
                     continue;
                 }
 
-                let base = block_color(block);
+                // Fluido: altezza proporzionale al livello (sorgente piena,
+                // in scorrimento alta level/8) e colore schiuma piu' chiaro
+                let fluid = block.is_fluid();
+                let level = if fluid { chunk.get_level(x, y, z) } else { 0 };
+                let top = if fluid && level < 8 { level as f32 / 8.0 } else { 1.0 };
+                let base = {
+                    let c = block_color(block);
+                    if fluid && level < 8 {
+                        [c[0] * 1.15, c[1] * 1.15, c[2] * 1.15]
+                    } else {
+                        c
+                    }
+                };
+                // Culling: i blocchi non fluidi disegnano la faccia se il
+                // vicino non e' solido (invariato). I fluidi invece:
+                // - laterali: vicino non solido e non stesso fluido con
+                //   livello >= mio (i gradini tra livelli li disegna la cella
+                //   piu' alta, una faccia sola per piano);
+                // - superiore: non stesso fluido (colonna continua) e non solido;
+                // - inferiore: solo verso aria (il fluido sotto disegna gia'
+                //   la sua faccia superiore, niente z-fighting ai confini)
+                let show_side = |nb: BlockType, nl: u8| -> bool {
+                    if fluid {
+                        !nb.is_solid() && (nb != block || nl < level)
+                    } else {
+                        !nb.is_solid()
+                    }
+                };
+                let show_top = |nb: BlockType| -> bool {
+                    if fluid {
+                        !nb.is_solid() && nb != block
+                    } else {
+                        !nb.is_solid()
+                    }
+                };
+                let show_bottom = |nb: BlockType| -> bool {
+                    if fluid {
+                        nb == BlockType::Air
+                    } else {
+                        !nb.is_solid()
+                    }
+                };
                 let self_lit = block.light_emission() > 0;
                 let wx = ox + x as i32;
                 let wz = oz + z as i32;
@@ -126,14 +171,14 @@ pub fn mesh_chunk(chunk: &Chunk, world: &World, cx: i32, cz: i32) -> Mesh {
                 let zf = z as f32;
 
                 // +X face (x+1)
-                let (nb, nbl, nsky) = neighbor(wx + 1, y as i32, wz);
-                if !nb.is_solid() {
+                let (nb, nbl, nsky, nl) = neighbor(wx + 1, y as i32, wz);
+                if show_side(nb, nl) {
                     let color = face_color(base, nsky, nbl, self_lit);
                     let base_i = vertex_count;
                     vertices.extend_from_slice(&[
                         Vertex { position: [xf + 1.0, yf, zf], color },
-                        Vertex { position: [xf + 1.0, yf + 1.0, zf], color },
-                        Vertex { position: [xf + 1.0, yf + 1.0, zf + 1.0], color },
+                        Vertex { position: [xf + 1.0, yf + top, zf], color },
+                        Vertex { position: [xf + 1.0, yf + top, zf + 1.0], color },
                         Vertex { position: [xf + 1.0, yf, zf + 1.0], color },
                     ]);
                     indices.extend_from_slice(&[base_i, base_i + 1, base_i + 2, base_i, base_i + 2, base_i + 3]);
@@ -141,38 +186,38 @@ pub fn mesh_chunk(chunk: &Chunk, world: &World, cx: i32, cz: i32) -> Mesh {
                 }
 
                 // -X face (x-1)
-                let (nb, nbl, nsky) = neighbor(wx - 1, y as i32, wz);
-                if !nb.is_solid() {
+                let (nb, nbl, nsky, nl) = neighbor(wx - 1, y as i32, wz);
+                if show_side(nb, nl) {
                     let color = face_color(base, nsky, nbl, self_lit);
                     let base_i = vertex_count;
                     vertices.extend_from_slice(&[
                         Vertex { position: [xf, yf, zf], color },
-                        Vertex { position: [xf, yf + 1.0, zf], color },
-                        Vertex { position: [xf, yf + 1.0, zf + 1.0], color },
+                        Vertex { position: [xf, yf + top, zf], color },
+                        Vertex { position: [xf, yf + top, zf + 1.0], color },
                         Vertex { position: [xf, yf, zf + 1.0], color },
                     ]);
                     indices.extend_from_slice(&[base_i, base_i + 2, base_i + 1, base_i, base_i + 3, base_i + 2]);
                     vertex_count += 4;
                 }
 
-                // +Y face (y+1)
-                let (nb, nbl, nsky) = neighbor(wx, y as i32 + 1, wz);
-                if !nb.is_solid() {
+                // +Y face (y+1): per i fluidi alla meta' dell'altezza del livello
+                let (nb, nbl, nsky, _nl) = neighbor(wx, y as i32 + 1, wz);
+                if show_top(nb) {
                     let color = face_color(base, nsky, nbl, self_lit);
                     let base_i = vertex_count;
                     vertices.extend_from_slice(&[
-                        Vertex { position: [xf, yf + 1.0, zf], color },
-                        Vertex { position: [xf, yf + 1.0, zf + 1.0], color },
-                        Vertex { position: [xf + 1.0, yf + 1.0, zf + 1.0], color },
-                        Vertex { position: [xf + 1.0, yf + 1.0, zf], color },
+                        Vertex { position: [xf, yf + top, zf], color },
+                        Vertex { position: [xf, yf + top, zf + 1.0], color },
+                        Vertex { position: [xf + 1.0, yf + top, zf + 1.0], color },
+                        Vertex { position: [xf + 1.0, yf + top, zf], color },
                     ]);
                     indices.extend_from_slice(&[base_i, base_i + 1, base_i + 2, base_i, base_i + 2, base_i + 3]);
                     vertex_count += 4;
                 }
 
                 // -Y face (y-1)
-                let (nb, nbl, nsky) = neighbor(wx, y as i32 - 1, wz);
-                if !nb.is_solid() {
+                let (nb, nbl, nsky, _nl) = neighbor(wx, y as i32 - 1, wz);
+                if show_bottom(nb) {
                     let color = face_color(base, nsky, nbl, self_lit);
                     let base_i = vertex_count;
                     vertices.extend_from_slice(&[
@@ -186,30 +231,30 @@ pub fn mesh_chunk(chunk: &Chunk, world: &World, cx: i32, cz: i32) -> Mesh {
                 }
 
                 // +Z face (z+1)
-                let (nb, nbl, nsky) = neighbor(wx, y as i32, wz + 1);
-                if !nb.is_solid() {
+                let (nb, nbl, nsky, nl) = neighbor(wx, y as i32, wz + 1);
+                if show_side(nb, nl) {
                     let color = face_color(base, nsky, nbl, self_lit);
                     let base_i = vertex_count;
                     vertices.extend_from_slice(&[
                         Vertex { position: [xf, yf, zf + 1.0], color },
                         Vertex { position: [xf + 1.0, yf, zf + 1.0], color },
-                        Vertex { position: [xf + 1.0, yf + 1.0, zf + 1.0], color },
-                        Vertex { position: [xf, yf + 1.0, zf + 1.0], color },
+                        Vertex { position: [xf + 1.0, yf + top, zf + 1.0], color },
+                        Vertex { position: [xf, yf + top, zf + 1.0], color },
                     ]);
                     indices.extend_from_slice(&[base_i, base_i + 1, base_i + 2, base_i, base_i + 2, base_i + 3]);
                     vertex_count += 4;
                 }
 
                 // -Z face (z-1)
-                let (nb, nbl, nsky) = neighbor(wx, y as i32, wz - 1);
-                if !nb.is_solid() {
+                let (nb, nbl, nsky, nl) = neighbor(wx, y as i32, wz - 1);
+                if show_side(nb, nl) {
                     let color = face_color(base, nsky, nbl, self_lit);
                     let base_i = vertex_count;
                     vertices.extend_from_slice(&[
                         Vertex { position: [xf, yf, zf], color },
                         Vertex { position: [xf + 1.0, yf, zf], color },
-                        Vertex { position: [xf + 1.0, yf + 1.0, zf], color },
-                        Vertex { position: [xf, yf + 1.0, zf], color },
+                        Vertex { position: [xf + 1.0, yf + top, zf], color },
+                        Vertex { position: [xf, yf + top, zf], color },
                     ]);
                     indices.extend_from_slice(&[base_i, base_i + 2, base_i + 1, base_i, base_i + 3, base_i + 2]);
                     vertex_count += 4;

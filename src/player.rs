@@ -1,6 +1,6 @@
-// Player: posizione, velocità, collisioni AABB, gravità
+// Player: posizione, velocità, collisioni AABB, gravità, nuoto
 
-use crate::chunk::CHUNK_SIZE;
+use crate::chunk::{BlockType, CHUNK_SIZE};
 use crate::world::World;
 use glam::Vec3;
 
@@ -10,6 +10,8 @@ pub struct Player {
     pub on_ground: bool,
     // Volo creativo: nessuna gravita, la vy e' gestita dall'esterno (spazio/shift)
     pub fly: bool,
+    // Nuoto: il busto (piedi + testa) e' in acqua; aggiornato a ogni passo
+    pub in_water: bool,
 }
 
 impl Player {
@@ -19,14 +21,34 @@ impl Player {
             velocity: Vec3::ZERO,
             on_ground: false,
             fly: false,
+            in_water: false,
         }
     }
 
     // Ritorna la velocita di impatto (negativa) se si atterra su un blocco, altrimenti None
     pub fn update(&mut self, world: &World, dt: f32) -> Option<f32> {
-        // Gravita (disattivata in volo creativo)
+        // Nuoto: busto (piedi + testa) in acqua o lava
+        let fluid_at = |y: f32| world.fluid_at(self.position.x, y, self.position.z);
+        self.in_water = [0.5, 1.2]
+            .iter()
+            .any(|&dy| fluid_at(self.position.y + dy).is_some_and(|b| b == BlockType::Water));
+        let in_lava = [0.5, 1.2]
+            .iter()
+            .any(|&dy| fluid_at(self.position.y + dy).is_some_and(|b| b == BlockType::Lava));
+
+        // Gravita (disattivata in volo creativo); in acqua ridotta: si affonda piano
         if !self.fly {
-            self.velocity.y -= 9.81 * dt;
+            let g = if self.in_water { 9.81 * 0.3 } else { 9.81 };
+            self.velocity.y -= g * dt;
+        }
+
+        // Resistenza dei fluidi: l'acqua rallenta il movimento orizzontale,
+        // la lava molto di piu' (nessun danno: la salute da lava e' rimandata)
+        if !self.fly && (self.in_water || in_lava) {
+            let drag = if in_lava { 8.0 } else { 3.0 };
+            let f = (1.0 - drag * dt).max(0.0);
+            self.velocity.x *= f;
+            self.velocity.z *= f;
         }
 
         // Applica velocità
@@ -95,7 +117,10 @@ impl Player {
     }
 
     pub fn jump(&mut self) {
-        if self.on_ground {
+        if self.in_water {
+            // Nuoto: tenere spazio sale gradatamente
+            self.velocity.y = 3.0;
+        } else if self.on_ground {
             self.velocity.y = 5.0; // salto
             self.on_ground = false;
         }

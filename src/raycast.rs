@@ -124,7 +124,9 @@ fn check_voxel(world: &World, wx: i32, wy: i32, wz: i32, normal: Vec3, dist: f32
     let chunk = world.get(cx, cz)?;
     let block = chunk.get(lx, ly, lz);
 
-    if block != BlockType::Air {
+    // I fluidi sono traversabili dal raycast (niente secchi: non si minano
+    // ne' si piazzano, la miniera passa attraverso l'acqua/lava)
+    if block != BlockType::Air && !block.is_fluid() {
         Some(RaycastHit {
             chunk_pos: (cx, cz),
             local: (lx, ly, lz),

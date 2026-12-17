@@ -1000,6 +1000,9 @@ impl App {
         // Furnace: la fusione avanza anche con la UI chiusa
         self.world.tick_furnaces(dt);
 
+        // Fluidi: acqua/lava scorrono con un passo fisso (accumulator interno)
+        self.world.tick_fluids(dt);
+
         // Autosave periodico (ogni 30 s)
         self.save_timer += dt;
         if self.save_timer >= 30.0 {
@@ -1229,6 +1232,8 @@ fn drop_item(block: BlockType) -> Option<Item> {
         BlockType::Sand => Some(Item::Sand),
         BlockType::Furnace => Some(Item::Furnace),
         BlockType::Glass => Some(Item::Glass),
+        // I fluidi non si minano (il raycast li traverse), ma la match e' esaustiva
+        BlockType::Water | BlockType::Lava => None,
         BlockType::Air => None,
     }
 }

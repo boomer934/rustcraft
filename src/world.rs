@@ -8,6 +8,14 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ChunkPos(pub i32, pub i32); // (cx, cz)
 
+// Livello del mare (sottoterra): l'aria delle caverne a y <= SEA_LEVEL si
+// inonda con acqua sorgente; y 1..2 delle caverne diventa lava.
+pub const SEA_LEVEL: i32 = 5;
+// Secondi tra un passo della flow sim e catch-up massimo (dopo una pausa
+// lunga il backlog viene scartato, niente spiral di step)
+const FLUID_STEP: f32 = 0.25;
+const FLUID_MAX_STEPS: u32 = 4;
+
 // Bioma di una colonna: sceglie i blocchi di superficie (erba o sabbia)
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Biome {
@@ -21,6 +29,8 @@ pub struct World {
     pub torches: Vec<(i32, i32, i32)>,
     // Stato di ogni furnace piazzata (coordinate mondo): input/fuel/output/progress
     pub furnaces: HashMap<(i32, i32, i32), FurnaceState>,
+    // Accumulatore del tick fluidi (un passo della flow sim ogni FLUID_STEP s)
+    fluid_accum: f32,
     simplex: Simplex,
 }
 
@@ -30,6 +40,7 @@ impl World {
             chunks: HashMap::new(),
             torches: Vec::new(),
             furnaces: HashMap::new(),
+            fluid_accum: 0.0,
             simplex: Simplex::new(1337),
         }
     }
@@ -48,6 +59,175 @@ impl World {
     pub fn tick_furnaces(&mut self, dt: f32) {
         for state in self.furnaces.values_mut() {
             state.tick(dt);
+        }
+    }
+
+    // Cellina fluido in coordinate mondo: (blocco, livello). None se y fuori
+    // dal layer o chunk non caricato.
+    fn cell_at(&self, x: i32, y: i32, z: i32) -> Option<(BlockType, u8)> {
+        if y < 0 || y >= CHUNK_SIZE as i32 {
+            return None;
+        }
+        let cs = CHUNK_SIZE as i32;
+        let chunk = self.get(x.div_euclid(cs), z.div_euclid(cs))?;
+        let lx = x.rem_euclid(cs) as usize;
+        let lz = z.rem_euclid(cs) as usize;
+        Some((chunk.get(lx, y as usize, lz), chunk.get_level(lx, y as usize, lz)))
+    }
+
+    // Piazza un fluido in coordinate mondo (marca il chunk dirty)
+    fn set_cell_fluid(&mut self, x: i32, y: i32, z: i32, block: BlockType, level: u8) {
+        let cs = CHUNK_SIZE as i32;
+        if let Some(chunk) = self.get_mut(x.div_euclid(cs), z.div_euclid(cs)) {
+            let lx = x.rem_euclid(cs) as usize;
+            let lz = z.rem_euclid(cs) as usize;
+            chunk.set_fluid(lx, y as usize, lz, block, level);
+        }
+    }
+
+    // Blocco fluido in coordinate f32 (per il nuoto): None se non fluido
+    pub fn fluid_at(&self, x: f32, y: f32, z: f32) -> Option<BlockType> {
+        if y < 0.0 || y >= CHUNK_SIZE as f32 {
+            return None;
+        }
+        let cx = (x / CHUNK_SIZE as f32).floor() as i32;
+        let cz = (z / CHUNK_SIZE as f32).floor() as i32;
+        if let Some(chunk) = self.get(cx, cz) {
+            let lx = (x - cx as f32 * CHUNK_SIZE as f32) as usize;
+            let ly = y as usize;
+            let lz = (z - cz as f32 * CHUNK_SIZE as f32) as usize;
+            if lx < CHUNK_SIZE && ly < CHUNK_SIZE && lz < CHUNK_SIZE {
+                let b = chunk.get(lx, ly, lz);
+                if b.is_fluid() {
+                    return Some(b);
+                }
+            }
+        }
+        None
+    }
+
+    // Fa avanzare la flow sim dei fluidi: un passo ogni FLUID_STEP secondi
+    pub fn tick_fluids(&mut self, dt: f32) {
+        self.fluid_accum += dt;
+        let mut steps = 0;
+        while self.fluid_accum >= FLUID_STEP && steps < FLUID_MAX_STEPS {
+            self.fluid_step();
+            self.fluid_accum -= FLUID_STEP;
+            steps += 1;
+        }
+        if steps == FLUID_MAX_STEPS {
+            self.fluid_accum = 0.0; // backlog scartato dopo una pausa lunga
+        }
+    }
+
+    // Un passo della flow sim: caduta (il fluido sotto scende stesso livello),
+    // dispersione orizzontale (livello > 1, vicino aria con supporto solido
+    // sotto -> livello - 1) e asciugatura (livello < 8 senza vicino della
+    // stessa fluido con livello maggiore -> rimosso; la cellina sopra della
+    // stessa fluido sostiene la catena di caduta). Due passate: prima si
+    // calcolano tutte le aggiunte in sola lettura e si applicano, poi si
+    // calcola e applica l'asciugatura.
+    fn fluid_step(&mut self) {
+        const CS: i32 = CHUNK_SIZE as i32;
+        // Passata 1: aggiunte (caduta + dispersione)
+        let mut adds: Vec<(i32, i32, i32, BlockType, u8)> = Vec::new();
+        for (&pos, chunk) in &self.chunks {
+            let ox = pos.0 * CS;
+            let oz = pos.1 * CS;
+            for y in 0..CHUNK_SIZE {
+                for z in 0..CHUNK_SIZE {
+                    for x in 0..CHUNK_SIZE {
+                        let idx = Chunk::index(x, y, z);
+                        let block = chunk.blocks[idx];
+                        let level = chunk.levels[idx];
+                        if level == 0 {
+                            continue;
+                        }
+                        let (wx, wz, yi) = (ox + x as i32, oz + z as i32, y as i32);
+                        // Caduta: sotto aria -> stesso fluido, stesso livello
+                        if yi > 0 && self.cell_at(wx, yi - 1, wz) == Some((BlockType::Air, 0)) {
+                            adds.push((wx, yi - 1, wz, block, level));
+                        }
+                        // Dispersione orizzontale
+                        if level > 1 {
+                            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                                let (nx, nz) = (wx + dx, wz + dz);
+                                if self.cell_at(nx, yi, nz) != Some((BlockType::Air, 0)) {
+                                    continue;
+                                }
+                                // Supporto: solido sotto il vicino (sotto il
+                                // mondo y = 0 conta solido)
+                                let supported = yi == 0
+                                    || self
+                                        .cell_at(nx, yi - 1, nz)
+                                        .is_some_and(|(b, _)| b.is_solid());
+                                if supported {
+                                    adds.push((nx, yi, nz, block, level - 1));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Applica le aggiunte: aria -> piazza; stesso fluido con livello
+        // minore -> alza; altro fluido -> salta (acqua e lava non si mischiano)
+        for (x, y, z, block, level) in adds {
+            match self.cell_at(x, y, z) {
+                Some((BlockType::Air, _)) => self.set_cell_fluid(x, y, z, block, level),
+                Some((b, l)) if b == block && l < level => {
+                    self.set_cell_fluid(x, y, z, block, level)
+                }
+                _ => {}
+            }
+        }
+        // Passata 2: asciugatura
+        let mut dries: Vec<(i32, i32, i32)> = Vec::new();
+        for (&pos, chunk) in &self.chunks {
+            let ox = pos.0 * CS;
+            let oz = pos.1 * CS;
+            for y in 0..CHUNK_SIZE {
+                for z in 0..CHUNK_SIZE {
+                    for x in 0..CHUNK_SIZE {
+                        let idx = Chunk::index(x, y, z);
+                        let block = chunk.blocks[idx];
+                        let level = chunk.levels[idx];
+                        if level == 0 || level == 8 || !block.is_fluid() {
+                            continue;
+                        }
+                        let (wx, wz, yi) = (ox + x as i32, oz + z as i32, y as i32);
+                        let mut supported = false;
+                        for (dx, dy, dz) in [
+                            (1, 0, 0), (-1, 0, 0),
+                            (0, 0, 1), (0, 0, -1),
+                            (0, -1, 0), (0, 1, 0),
+                        ] {
+                            let (nx, ny, nz) = (wx + dx, yi + dy, wz + dz);
+                            let Some((nb, nl)) = self.cell_at(nx, ny, nz) else {
+                                continue;
+                            };
+                            if nb != block {
+                                continue;
+                            }
+                            // La cellina sopra (stesso fluido, qualsiasi
+                            // livello) sostiene la catena di caduta; le
+                            // altre direzioni servono un livello maggiore
+                            if dy == 1 || nl > level {
+                                supported = true;
+                                break;
+                            }
+                        }
+                        if !supported {
+                            dries.push((wx, yi, wz));
+                        }
+                    }
+                }
+            }
+        }
+        for (x, y, z) in dries {
+            // Tra la scansione e l'applicazione non ci sono scritture: la
+            // cellina e' ancora lo stesso fluido
+            self.set_cell_fluid(x, y, z, BlockType::Air, 0);
         }
     }
 
@@ -215,6 +395,24 @@ impl World {
                         block
                     };
                     chunk.blocks[Chunk::index(x, y, z)] = block;
+                }
+            }
+        }
+        // Inondazione: l'aria delle caverne a y <= SEA_LEVEL diventa acqua
+        // sorgente, y 1..2 lava. L'aria di superficie (y > h) non si inonda.
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                let wx = cx * CHUNK_SIZE as i32 + x as i32;
+                let wz = cz * CHUNK_SIZE as i32 + z as i32;
+                let h = self.terrain_height(wx, wz);
+                for y in 1..h {
+                    if chunk.blocks[Chunk::index(x, y as usize, z)] == BlockType::Air {
+                        if y <= 2 {
+                            chunk.set_fluid(x, y as usize, z, BlockType::Lava, 8);
+                        } else if y <= SEA_LEVEL {
+                            chunk.set_fluid(x, y as usize, z, BlockType::Water, 8);
+                        }
+                    }
                 }
             }
         }
@@ -702,5 +900,140 @@ mod tests {
         let a = World::new().generate_terrain(2, 3);
         let b = World::new().generate_terrain(2, 3);
         assert_eq!(a.blocks[..], b.blocks[..]);
+        assert_eq!(a.levels[..], b.levels[..]);
+    }
+
+    // Pavimento di stone a y=3 in tutto il chunk (0,0): i fluidi a y=4 non cadono
+    fn world_with_floor() -> World {
+        let mut w = world_with_chunks();
+        let c = w.get_mut(0, 0).unwrap();
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                c.set(x, 3, z, BlockType::Stone);
+            }
+        }
+        w
+    }
+
+    #[test]
+    fn fluid_falls_keeping_level() {
+        let mut w = world_with_chunks();
+        w.get_mut(0, 0).unwrap().set_fluid(4, 8, 4, BlockType::Water, 8);
+        for _ in 0..3 {
+            w.fluid_step();
+        }
+        let c = w.get(0, 0).unwrap();
+        // La colonna scende di 3 mantenendo il livello sorgente
+        for y in 5..=8 {
+            assert_eq!(c.get(4, y, 4), BlockType::Water, "y={y}");
+            assert_eq!(c.get_level(4, y, 4), 8, "y={y}");
+        }
+        assert_eq!(c.get(4, 4, 4), BlockType::Air);
+    }
+
+    #[test]
+    fn fluid_spreads_with_level_decay() {
+        let mut w = world_with_floor();
+        w.get_mut(0, 0).unwrap().set_fluid(4, 4, 4, BlockType::Water, 8);
+        for _ in 0..7 {
+            w.fluid_step();
+        }
+        let c = w.get(0, 0).unwrap();
+        assert_eq!(c.get(4, 4, 4), BlockType::Water);
+        assert_eq!(c.get_level(4, 4, 4), 8); // la sorgente non si asciuga
+        assert_eq!(c.get_level(5, 4, 4), 7); // distanza 1
+        assert_eq!(c.get_level(11, 4, 4), 1); // distanza 7: il livello e' 8 - d
+        assert_eq!(c.get(12, 4, 4), BlockType::Air); // distanza 8: non raggiunta
+        assert_eq!(c.get_level(4, 4, 11), 1);
+        assert_eq!(c.get(4, 4, 12), BlockType::Air);
+        // In -x/-z la dispersione si ferma al confine del chunk (cell_at None)
+        assert_eq!(c.get_level(0, 4, 4), 4);
+        assert_eq!(c.get_level(4, 4, 0), 4);
+    }
+
+    #[test]
+    fn fluid_dries_when_unsupported() {
+        let mut w = world_with_chunks();
+        let c = w.get_mut(0, 0).unwrap();
+        c.set(7, 3, 4, BlockType::Stone); // supporto sotto il vicino
+        c.set_fluid(8, 4, 4, BlockType::Water, 8);
+        w.fluid_step();
+        assert_eq!(w.get(0, 0).unwrap().get_level(7, 4, 4), 7);
+        // Tagliamo la sorgente: il livello 7 senza vicini non si asciuga subito,
+        // ma al passo successivo se' orfano e decade ad aria
+        w.get_mut(0, 0).unwrap().set(8, 4, 4, BlockType::Air);
+        w.fluid_step();
+        assert_eq!(w.get(0, 0).unwrap().get(7, 4, 4), BlockType::Air);
+    }
+
+    #[test]
+    fn fluid_cell_above_supports_falling_chain() {
+        let mut w = world_with_chunks();
+        let c = w.get_mut(0, 0).unwrap();
+        c.set(4, 3, 4, BlockType::Stone); // appoggio: la cellina non cade
+        c.set_fluid(4, 4, 4, BlockType::Water, 3);
+        c.set_fluid(4, 5, 4, BlockType::Water, 3);
+        w.fluid_step();
+        let c = w.get(0, 0).unwrap();
+        // La cellina sotto e' sostenuta da quella sopra (stesso fluido,
+        // qualsiasi livello); quella sopra e' orfana e si asciuga
+        assert_eq!(c.get(4, 4, 4), BlockType::Water);
+        assert_eq!(c.get_level(4, 4, 4), 3);
+        assert_eq!(c.get(4, 5, 4), BlockType::Air);
+    }
+
+    #[test]
+    fn water_and_lava_do_not_mix() {
+        let mut w = world_with_chunks();
+        let c = w.get_mut(0, 0).unwrap();
+        c.set(4, 3, 4, BlockType::Stone);
+        c.set(5, 3, 4, BlockType::Stone);
+        c.set_fluid(4, 4, 4, BlockType::Water, 8);
+        c.set_fluid(5, 4, 4, BlockType::Lava, 8);
+        w.fluid_step();
+        let c = w.get(0, 0).unwrap();
+        // L'acqua non puo' occupare la cella della lava e viceversa
+        assert_eq!(c.get(5, 4, 4), BlockType::Lava);
+        assert_eq!(c.get_level(5, 4, 4), 8);
+        assert_eq!(c.get(4, 4, 4), BlockType::Water);
+    }
+
+    #[test]
+    fn generation_floods_cave_air_below_sea_level() {
+        let mut w = World::new();
+        w.ensure_loaded(0.0, 0.0, 2); // 5x5 chunk
+        let mut water = 0usize;
+        let mut lava = 0usize;
+        for (pos, c) in &w.chunks {
+            for x in 0..CHUNK_SIZE {
+                for z in 0..CHUNK_SIZE {
+                    let wx = pos.0 * CHUNK_SIZE as i32 + x as i32;
+                    let wz = pos.1 * CHUNK_SIZE as i32 + z as i32;
+                    let h = w.terrain_height(wx, wz);
+                    for y in 0..CHUNK_SIZE {
+                        let y = y as i32;
+                        let b = c.get(x, y as usize, z);
+                        if !b.is_fluid() {
+                            continue;
+                        }
+                        // I fluidi generati sono sempre sorgenti e mai in superficie
+                        assert_eq!(c.get_level(x, y as usize, z), 8);
+                        assert!(y < h, "fluido a y={y} sopra la superficie h={h}");
+                        match b {
+                            BlockType::Lava => {
+                                assert!(y <= 2, "lava a y={y}");
+                                lava += 1;
+                            }
+                            BlockType::Water => {
+                                assert!((3..=SEA_LEVEL).contains(&y), "acqua a y={y}");
+                                water += 1;
+                            }
+                            _ => unreachable!(),
+                        }
+                    }
+                }
+            }
+        }
+        assert!(water + lava > 0, "nessuna caverna allagata");
     }
 }
