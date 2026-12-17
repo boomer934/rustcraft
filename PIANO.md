@@ -31,7 +31,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - [ ] Fluidi (acqua lava, flow simulato) — fase 2
 - [ ] Salvataggio/caricamento mondo (per chunk, su disco)
 - [ ] Menu: main menu, pausa, opzioni, selezione mondo, creazione mondo
-- [ ] Suoni (step, block break/place, ambient)
+- [x] Suoni (step, block break/place, cibo, versi mob) — sintesi PCM rodio; ambient pending
 - [ ] Multiplayer locale (LAN) — fase 3 (opzionale)
 
 ## Fasi di sviluppo
@@ -59,7 +59,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - [x] Vita/fame/danno/morte/respawn
 - [x] Mobs + AI base (wander, gravita, collisioni, rendering, drop, interazione)
 - [x] Ciclo giorno/notte + sky light (block light/torce pending)
-- [ ] Sound
+- [x] Sound (sintesi PCM: passi, rotture, posizionamento, cibo, versi mob)
 
 ### Fase 4 — Polish e release
 - [ ] Menu completo (main/pausa/opzioni/mondi)
@@ -79,5 +79,5 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - Decisioni su sicurezza/auth/deploy → solo agente principale.
 
 ## Prossimi passi
-1. Fase 3 residue: block light/torce, drop/interazione mob, sound (step/break/place/ambient)
+1. Fase 3 residue: block light/torce (propagazione BFS)
 2. Poi Fase 4: menu, salvataggio mondo, performance, release

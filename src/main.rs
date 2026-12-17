@@ -12,6 +12,7 @@ mod inventory;
 mod survival;
 mod mob;
 mod drops;
+mod sound;
 
 use chunk::{BlockType, CHUNK_SIZE};
 use mesher::{block_color, mesh_chunk, Mesh, Vertex};
@@ -24,6 +25,7 @@ use player::Player;
 use raycast::raycast_voxel;
 use mob::{Mob, MobKind, Rng};
 use drops::{Drop, DROP_LIFETIME, DROP_SIZE, PICKUP_RADIUS};
+use sound::Sounds;
 use winit::{
     application::ApplicationHandler,
     event::{MouseScrollDelta, WindowEvent},
@@ -35,7 +37,7 @@ use winit::window::WindowAttributes;
 use pollster::block_on;
 
 fn main() {
-    println!("RustCraft v0.1.0 - Fase 3: mobs e drop");
+    println!("RustCraft v0.1.0 - Fase 3: mobs, drop e sound");
 
     let event_loop = EventLoop::new().unwrap();
     let mut app = App::new();
@@ -62,6 +64,7 @@ struct App {
     mobs: Vec<Mob>,
     drops: Vec<Drop>,
     rng: Rng,
+    sounds: Option<Sounds>,
 }
 
 // Ciclo giorno/notte: durata un giorno completo in secondi
@@ -88,6 +91,7 @@ impl App {
             mobs: Vec::new(),
             drops: Vec::new(),
             rng: Rng::new(12345),
+            sounds: None,
         }
     }
 
@@ -231,6 +235,11 @@ impl App {
 
         // Sopravvivenza: fame, starvation, regen
         self.survival.update(dt, moving);
+
+        // Suoni: passi mentre si cammina per terra
+        if let Some(s) = &mut self.sounds {
+            s.step(dt, moving, self.player.on_ground);
+        }
 
         // Aggiorna player (fisica) + danno da caduta
         if let Some(impact_vy) = self.player.update(&self.world, dt) {
@@ -385,6 +394,9 @@ impl ApplicationHandler for App {
             self.window = Some(window);
             self.recreate_depth();
 
+            // Audio (muto se non c'e' device)
+            self.sounds = Sounds::new();
+
             // Genera mondo collinare e spawn sulla superficie
             self.world.ensure_loaded(0.0, 0.0, 2);
             let surf = self.world.surface_height(8.0, 8.0);
@@ -518,6 +530,9 @@ impl ApplicationHandler for App {
                             if let Some(i) = hit_mob {
                                 let dead = self.mobs[i].damage(2);
                                 if dead {
+                                    if let Some(s) = &mut self.sounds {
+                                        s.pig_death();
+                                    }
                                     let pos = self.mobs[i].position + glam::Vec3::Y * 0.5;
                                     self.mobs.remove(i);
                                     // 1-2 porkchop a terra
@@ -528,6 +543,8 @@ impl ApplicationHandler for App {
                                     for _ in 0..count {
                                         self.drops.push(Drop::new(Item::Porkchop, pos));
                                     }
+                                } else if let Some(s) = &mut self.sounds {
+                                    s.pig_hurt();
                                 }
                             } else if let Some(hit) = block_hit {
                                 if let Some(chunk) = self.world.get_mut(hit.chunk_pos.0, hit.chunk_pos.1) {
@@ -536,6 +553,9 @@ impl ApplicationHandler for App {
                                     if let Some(item) = drop_item(block) {
                                         self.inventory.add(item, 1);
                                     }
+                                }
+                                if let Some(s) = &mut self.sounds {
+                                    s.break_block();
                                 }
                                 self.remesh_all();
                             }
@@ -550,6 +570,9 @@ impl ApplicationHandler for App {
                                     if self.survival.hunger < MAX_HUNGER {
                                         self.survival.hunger = (self.survival.hunger + 4.0).min(MAX_HUNGER);
                                         self.inventory.consume_selected(1);
+                                        if let Some(s) = &mut self.sounds {
+                                            s.eat();
+                                        }
                                     }
                                 } else if let (Some(hit), Some(block)) = (&block_hit, item.block()) {
                                     let n = hit.normal;
@@ -565,6 +588,9 @@ impl ApplicationHandler for App {
                                             chunk.set(lx, py as usize, lz, block);
                                         }
                                         self.inventory.consume_selected(1);
+                                        if let Some(s) = &mut self.sounds {
+                                            s.place_block();
+                                        }
                                         self.remesh_all();
                                     }
                                 }
