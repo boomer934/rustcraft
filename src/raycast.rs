@@ -9,6 +9,7 @@ pub struct RaycastHit {
     pub local: (usize, usize, usize), // (x, y, z) nel chunk
     pub world_pos: (i32, i32, i32),   // coordinate mondo del blocco colpito
     pub normal: Vec3,                 // normale della faccia d'ingresso
+    pub dist: f32,                    // distanza del hit dal ray origin
 }
 
 pub fn raycast_voxel(
@@ -82,7 +83,7 @@ pub fn raycast_voxel(
 
     while t <= max_dist {
         // Controlla il voxel corrente
-        if let Some(hit) = check_voxel(world, px, py, pz, normal) {
+        if let Some(hit) = check_voxel(world, px, py, pz, normal, t) {
             return Some(hit);
         }
 
@@ -108,7 +109,7 @@ pub fn raycast_voxel(
     None
 }
 
-fn check_voxel(world: &World, wx: i32, wy: i32, wz: i32, normal: Vec3) -> Option<RaycastHit> {
+fn check_voxel(world: &World, wx: i32, wy: i32, wz: i32, normal: Vec3, dist: f32) -> Option<RaycastHit> {
     if wy < 0 || wy >= CHUNK_SIZE as i32 {
         return None;
     }
@@ -129,6 +130,7 @@ fn check_voxel(world: &World, wx: i32, wy: i32, wz: i32, normal: Vec3) -> Option
             local: (lx, ly, lz),
             world_pos: (wx, wy, wz),
             normal,
+            dist,
         })
     } else {
         None

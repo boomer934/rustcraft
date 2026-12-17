@@ -11,17 +11,19 @@ mod raycast;
 mod inventory;
 mod survival;
 mod mob;
+mod drops;
 
 use chunk::{BlockType, CHUNK_SIZE};
 use mesher::{block_color, mesh_chunk, Mesh, Vertex};
-use inventory::Inventory;
-use survival::Survival;
+use inventory::{Inventory, Item};
+use survival::{Survival, MAX_HUNGER};
 use world::World;
 use renderer::Renderer;
 use camera::Camera;
 use player::Player;
 use raycast::raycast_voxel;
 use mob::{Mob, MobKind, Rng};
+use drops::{Drop, DROP_LIFETIME, DROP_SIZE, PICKUP_RADIUS};
 use winit::{
     application::ApplicationHandler,
     event::{MouseScrollDelta, WindowEvent},
@@ -33,7 +35,7 @@ use winit::window::WindowAttributes;
 use pollster::block_on;
 
 fn main() {
-    println!("RustCraft v0.1.0 - Fase 3: sopravvivenza");
+    println!("RustCraft v0.1.0 - Fase 3: mobs e drop");
 
     let event_loop = EventLoop::new().unwrap();
     let mut app = App::new();
@@ -58,6 +60,7 @@ struct App {
     world_time: f32,
     spawn: glam::Vec3,
     mobs: Vec<Mob>,
+    drops: Vec<Drop>,
     rng: Rng,
 }
 
@@ -83,6 +86,7 @@ impl App {
             world_time: 0.0,
             spawn: glam::Vec3::new(8.0, 5.0, 8.0),
             mobs: Vec::new(),
+            drops: Vec::new(),
             rng: Rng::new(12345),
         }
     }
@@ -147,8 +151,11 @@ impl App {
             // Sfondo slot: bianco se selezionato, grigio scuro altrimenti
             let bg = if selected { [1.0, 1.0, 1.0] } else { [0.15, 0.15, 0.15] };
             push_quad(x, y0, SLOT, SLOT, bg);
-            // Colore del blocco dentro lo slot
-            push_quad(x + INSET, y0 + INSET, SLOT - 2.0 * INSET, SLOT - 2.0 * INSET, block_color(self.inventory.slots[i]));
+            // Colore dell'item dentro lo slot (solo se lo slot e' occupato)
+            if let Some(stack) = &self.inventory.slots[i] {
+                let color = item_color(stack.item);
+                push_quad(x + INSET, y0 + INSET, SLOT - 2.0 * INSET, SLOT - 2.0 * INSET, color);
+            }
         }
 
         // Vita (cuori rossi, 10 icone da 2 HP ciascuna) sopra la hotbar a sinistra
@@ -262,30 +269,46 @@ impl App {
         for m in &mut self.mobs {
             m.update(&self.world, dt, &mut self.rng);
         }
+
+        // Drop: update fisica, pickup ravvicinato, despawn per vetustita/distanza
+        for d in &mut self.drops {
+            d.update(&self.world, dt);
+        }
+        let pickup: Vec<usize> = self
+            .drops
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.position.distance(pp) < PICKUP_RADIUS)
+            .map(|(i, _)| i)
+            .collect();
+        for i in pickup.into_iter().rev() {
+            let d = self.drops.remove(i);
+            self.inventory.add(d.item, 1);
+        }
+        self.drops
+            .retain(|d| d.age < DROP_LIFETIME && d.position.distance(pp) < 48.0);
     }
 
-    // Mesh dei mob come cubi (pos = piedi, estensione = size), ombra per faccia
-    fn build_mobs_mesh(&self) -> Mesh {
+    // Mesh di tutte le entita 3D (mob + drop) come cubi con ombra per faccia
+    fn build_entity_mesh(&self) -> Mesh {
         let mut vertices: Vec<Vertex> = Vec::new();
         let mut indices: Vec<u32> = Vec::new();
         let mut n = 0u32;
 
-        for mob in &self.mobs {
-            let p = mob.position;
-            let s = mob.kind.size();
-            let c = mob.kind.color();
-            // 8 vertici del cubo: 0=(0,0,0) 1=(1,0,0) 2=(0,1,0) 3=(1,1,0) 4=(0,0,1) 5=(1,0,1) 6=(0,1,1) 7=(1,1,1)
+        // Cubo da origin (piedi) + size + colore, 6 facce CCW dall'esterno
+        let mut push_cube = |origin: [f32; 3], size: [f32; 3], color: [f32; 3]| {
+            // 8 vertici: 0=(0,0,0) 1=(1,0,0) 2=(0,1,0) 3=(1,1,0) 4=(0,0,1) 5=(1,0,1) 6=(0,1,1) 7=(1,1,1)
             let v = [
-                [p.x, p.y, p.z],
-                [p.x + s.x, p.y, p.z],
-                [p.x, p.y + s.y, p.z],
-                [p.x + s.x, p.y + s.y, p.z],
-                [p.x, p.y, p.z + s.z],
-                [p.x + s.x, p.y, p.z + s.z],
-                [p.x, p.y + s.y, p.z + s.z],
-                [p.x + s.x, p.y + s.y, p.z + s.z],
+                origin,
+                [origin[0] + size[0], origin[1], origin[2]],
+                [origin[0], origin[1] + size[1], origin[2]],
+                [origin[0] + size[0], origin[1] + size[1], origin[2]],
+                [origin[0], origin[1], origin[2] + size[2]],
+                [origin[0] + size[0], origin[1], origin[2] + size[2]],
+                [origin[0], origin[1] + size[1], origin[2] + size[2]],
+                [origin[0] + size[0], origin[1] + size[1], origin[2] + size[2]],
             ];
-            // Facce CCW dall'esterno + ombra: +X, -X, +Y, -Y, +Z, -Z
+            // Facce: +X, -X, +Y, -Y, +Z, -Z con ombra per orientamento
             let faces: [([usize; 4], f32); 6] = [
                 ([1, 3, 7, 5], 0.80),
                 ([0, 4, 6, 2], 0.80),
@@ -298,15 +321,50 @@ impl App {
                 for &vi in &face {
                     vertices.push(Vertex {
                         position: v[vi],
-                        color: [c[0] * shade, c[1] * shade, c[2] * shade],
+                        color: [color[0] * shade, color[1] * shade, color[2] * shade],
                     });
                 }
                 indices.extend_from_slice(&[n, n + 1, n + 2, n, n + 2, n + 3]);
                 n += 4;
             }
+        };
+
+        for mob in &self.mobs {
+            let s = mob.kind.size();
+            push_cube(
+                [mob.position.x, mob.position.y, mob.position.z],
+                [s.x, s.y, s.z],
+                mob.kind.color(),
+            );
+        }
+        for d in &self.drops {
+            push_cube(
+                [d.position.x, d.position.y, d.position.z],
+                [DROP_SIZE, DROP_SIZE, DROP_SIZE],
+                item_color(d.item),
+            );
         }
 
         Mesh { vertices, indices }
+    }
+}
+
+// Colore HUD/mesh di un item: blocco -> colore del blocco, cibo -> rosa
+fn item_color(item: Item) -> [f32; 3] {
+    match item.block() {
+        Some(b) => block_color(b),
+        None => [0.95, 0.6, 0.6], // porkchop
+    }
+}
+
+// Item che dropa la miniera di un blocco (l'erba dropa dirt, come Minecraft)
+fn drop_item(block: BlockType) -> Option<Item> {
+    match block {
+        BlockType::Stone => Some(Item::Stone),
+        BlockType::Grass => Some(Item::Dirt),
+        BlockType::Dirt => Some(Item::Dirt),
+        BlockType::Wood => Some(Item::Wood),
+        BlockType::Air => None,
     }
 }
 
@@ -366,10 +424,10 @@ impl ApplicationHandler for App {
                     renderer.upload_hud(&hud);
                 }
 
-                // Mob: mesh cubi ogni frame (buffer sostituiti)
-                let mob_mesh = self.build_mobs_mesh();
+                // Entita (mob + drop): mesh cubi ogni frame (buffer sostituiti)
+                let entity_mesh = self.build_entity_mesh();
                 if let Some(renderer) = &mut self.renderer {
-                    renderer.upload_mob_mesh(&mob_mesh);
+                    renderer.upload_mob_mesh(&entity_mesh);
                 }
 
                 if let (Some(renderer), Some(depth_view), Some(window)) = (&mut self.renderer, &self.depth_view, &self.window) {
@@ -435,32 +493,81 @@ impl ApplicationHandler for App {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 if state == winit::event::ElementState::Pressed {
-                    // Raycast dalla camera
-                    let hit = raycast_voxel(&self.world, self.camera.position, self.camera.direction(), 6.0);
-                    match (button, hit) {
-                        // Sinistro: distrugui il blocco colpito
-                        (winit::event::MouseButton::Left, Some(hit)) => {
-                            if let Some(chunk) = self.world.get_mut(hit.chunk_pos.0, hit.chunk_pos.1) {
-                                chunk.set(hit.local.0, hit.local.1, hit.local.2, BlockType::Air);
+                    // Raycast dalla camera: blocco + mob (vince il piu vicino)
+                    let origin = self.camera.position;
+                    let dir = self.camera.direction();
+                    let block_hit = raycast_voxel(&self.world, origin, dir, 6.0);
+
+                    let mut mob_hit: Option<(usize, f32)> = None;
+                    for (i, m) in self.mobs.iter().enumerate() {
+                        if let Some(t) = mob::ray_hits_mob(origin, dir, m, 6.0) {
+                            if mob_hit.map_or(true, |(_, d)| t < d) {
+                                mob_hit = Some((i, t));
                             }
-                            self.remesh_all();
                         }
-                        // Destro: posiziona il blocco selezionato sull'hotbar
-                        (winit::event::MouseButton::Right, Some(hit)) => {
-                            let block = self.inventory.selected_block();
-                            let n = hit.normal;
-                            let px = hit.world_pos.0 + n.x as i32;
-                            let py = hit.world_pos.1 + n.y as i32;
-                            let pz = hit.world_pos.2 + n.z as i32;
-                            let cx = px.div_euclid(CHUNK_SIZE as i32);
-                            let cz = pz.div_euclid(CHUNK_SIZE as i32);
-                            if py >= 0 && py < CHUNK_SIZE as i32 {
-                                if let Some(chunk) = self.world.get_mut(cx, cz) {
-                                    let lx = px.rem_euclid(CHUNK_SIZE as i32) as usize;
-                                    let lz = pz.rem_euclid(CHUNK_SIZE as i32) as usize;
-                                    chunk.set(lx, py as usize, lz, block);
+                    }
+                    // Il mob hit conta solo se e' piu vicino del blocco (o non c'e blocco)
+                    let hit_mob = match mob_hit {
+                        Some((i, t)) if block_hit.as_ref().map_or(true, |h| t <= h.dist) => Some(i),
+                        _ => None,
+                    };
+
+                    match button {
+                        // Sinistro: colpisci mob (danno) oppure distrugui blocco (+ drop in inventario)
+                        winit::event::MouseButton::Left => {
+                            if let Some(i) = hit_mob {
+                                let dead = self.mobs[i].damage(2);
+                                if dead {
+                                    let pos = self.mobs[i].position + glam::Vec3::Y * 0.5;
+                                    self.mobs.remove(i);
+                                    // 1-2 porkchop a terra
+                                    let mut count = 1;
+                                    if self.rng.next_f32() < 0.4 {
+                                        count += 1;
+                                    }
+                                    for _ in 0..count {
+                                        self.drops.push(Drop::new(Item::Porkchop, pos));
+                                    }
+                                }
+                            } else if let Some(hit) = block_hit {
+                                if let Some(chunk) = self.world.get_mut(hit.chunk_pos.0, hit.chunk_pos.1) {
+                                    let block = chunk.get(hit.local.0, hit.local.1, hit.local.2);
+                                    chunk.set(hit.local.0, hit.local.1, hit.local.2, BlockType::Air);
+                                    if let Some(item) = drop_item(block) {
+                                        self.inventory.add(item, 1);
+                                    }
                                 }
                                 self.remesh_all();
+                            }
+                        }
+                        // Destro: mangia il cibo selezionato oppure posiziona il blocco
+                        winit::event::MouseButton::Right => {
+                            // Copia l'item: evita borrow di self.inventory mentre si consuma
+                            let selected_item = self.inventory.selected_stack().map(|s| s.item);
+                            if let Some(item) = selected_item {
+                                if item.is_food() {
+                                    // Mangia: recupera fame (solo se non e' gia piena)
+                                    if self.survival.hunger < MAX_HUNGER {
+                                        self.survival.hunger = (self.survival.hunger + 4.0).min(MAX_HUNGER);
+                                        self.inventory.consume_selected(1);
+                                    }
+                                } else if let (Some(hit), Some(block)) = (&block_hit, item.block()) {
+                                    let n = hit.normal;
+                                    let px = hit.world_pos.0 + n.x as i32;
+                                    let py = hit.world_pos.1 + n.y as i32;
+                                    let pz = hit.world_pos.2 + n.z as i32;
+                                    let cx = px.div_euclid(CHUNK_SIZE as i32);
+                                    let cz = pz.div_euclid(CHUNK_SIZE as i32);
+                                    if py >= 0 && py < CHUNK_SIZE as i32 {
+                                        if let Some(chunk) = self.world.get_mut(cx, cz) {
+                                            let lx = px.rem_euclid(CHUNK_SIZE as i32) as usize;
+                                            let lz = pz.rem_euclid(CHUNK_SIZE as i32) as usize;
+                                            chunk.set(lx, py as usize, lz, block);
+                                        }
+                                        self.inventory.consume_selected(1);
+                                        self.remesh_all();
+                                    }
+                                }
                             }
                         }
                         _ => {}

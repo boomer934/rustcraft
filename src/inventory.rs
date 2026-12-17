@@ -1,34 +1,97 @@
-// Inventario: hotbar 9 slot + selezione
+// Inventario: hotbar 9 slot con stack di item (blocchi + cibo)
 
 use crate::chunk::BlockType;
 
 pub const HOTBAR_SIZE: usize = 9;
+pub const MAX_STACK: u32 = 64;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Item {
+    Stone,
+    Grass,
+    Dirt,
+    Wood,
+    Porkchop,
+}
+
+impl Item {
+    // Blocco corrispondente (None = cibo, non posizionabile)
+    pub fn block(self) -> Option<BlockType> {
+        match self {
+            Item::Stone => Some(BlockType::Stone),
+            Item::Grass => Some(BlockType::Grass),
+            Item::Dirt => Some(BlockType::Dirt),
+            Item::Wood => Some(BlockType::Wood),
+            Item::Porkchop => None,
+        }
+    }
+
+    pub fn is_food(self) -> bool {
+        matches!(self, Item::Porkchop)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ItemStack {
+    pub item: Item,
+    pub count: u32,
+}
 
 pub struct Inventory {
-    pub slots: [BlockType; HOTBAR_SIZE],
+    pub slots: [Option<ItemStack>; HOTBAR_SIZE],
     pub selected: usize,
 }
 
 impl Inventory {
     pub fn new() -> Self {
+        let mk = |item: Item| Some(ItemStack { item, count: MAX_STACK });
         Self {
             slots: [
-                BlockType::Stone,
-                BlockType::Grass,
-                BlockType::Dirt,
-                BlockType::Wood,
-                BlockType::Stone,
-                BlockType::Grass,
-                BlockType::Dirt,
-                BlockType::Wood,
-                BlockType::Stone,
+                mk(Item::Stone),
+                mk(Item::Grass),
+                mk(Item::Dirt),
+                mk(Item::Wood),
+                mk(Item::Stone),
+                mk(Item::Grass),
+                mk(Item::Dirt),
+                mk(Item::Wood),
+                mk(Item::Stone),
             ],
             selected: 0,
         }
     }
 
-    pub fn selected_block(&self) -> BlockType {
-        self.slots[self.selected]
+    pub fn selected_stack(&self) -> Option<&ItemStack> {
+        self.slots[self.selected].as_ref()
+    }
+
+    // Aggiunge un item: completa uno stack esistente, poi slot libero. false se inventario pieno
+    pub fn add(&mut self, item: Item, count: u32) -> bool {
+        for slot in self.slots.iter_mut() {
+            if let Some(s) = slot {
+                if s.item == item && s.count < MAX_STACK {
+                    s.count = (s.count + count).min(MAX_STACK);
+                    return true;
+                }
+            }
+        }
+        for slot in self.slots.iter_mut() {
+            if slot.is_none() {
+                *slot = Some(ItemStack { item, count });
+                return true;
+            }
+        }
+        false
+    }
+
+    // Consuma n unita dello slot selezionato (mangio / posiziona blocco)
+    pub fn consume_selected(&mut self, n: u32) {
+        if let Some(s) = &mut self.slots[self.selected] {
+            s.count = s.count.saturating_sub(n);
+            if s.count == 0 {
+                self.slots[self.selected] = None;
+            }
+        }
     }
 
     pub fn select(&mut self, idx: usize) {

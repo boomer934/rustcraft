@@ -38,12 +38,19 @@ impl MobKind {
             MobKind::Pig => Vec3::new(0.9, 0.9, 0.9),
         }
     }
+
+    pub fn health(self) -> i32 {
+        match self {
+            MobKind::Pig => 4,
+        }
+    }
 }
 
 pub struct Mob {
     pub kind: MobKind,
     pub position: Vec3, // piedi del mob
     pub velocity: Vec3,
+    pub health: i32,
     pub on_ground: bool,
     wander_timer: f32,
     wander_dir: Vec3, // orizzontale normalizzato o ZERO
@@ -55,10 +62,17 @@ impl Mob {
             kind,
             position,
             velocity: Vec3::ZERO,
+            health: kind.health(),
             on_ground: false,
             wander_timer: rng.next_f32() * 2.0,
             wander_dir: Vec3::ZERO,
         }
+    }
+
+    // Danno: ritorna true se il mob e' morto
+    pub fn damage(&mut self, amount: i32) -> bool {
+        self.health -= amount;
+        self.health <= 0
     }
 
     pub fn update(&mut self, world: &World, dt: f32, rng: &mut Rng) {
@@ -105,4 +119,43 @@ impl Mob {
             self.on_ground = false;
         }
     }
+}
+
+// Intersezione ray-AABB (slab method): distanza del primo hit entro max_dist, o None
+pub fn ray_hits_mob(origin: Vec3, direction: Vec3, mob: &Mob, max_dist: f32) -> Option<f32> {
+    let dir = direction.normalize();
+    let size = mob.kind.size();
+    let min = mob.position;
+    let max = mob.position + size;
+
+    let mut tmin = 0.0f32;
+    let mut tmax = f32::INFINITY;
+
+    for (o, d, mn, mx) in [
+        (origin.x, dir.x, min.x, max.x),
+        (origin.y, dir.y, min.y, max.y),
+        (origin.z, dir.z, min.z, max.z),
+    ] {
+        if d.abs() < 1e-6 {
+            if o < mn || o > mx {
+                return None;
+            }
+        } else {
+            let mut t1 = (mn - o) / d;
+            let mut t2 = (mx - o) / d;
+            if t1 > t2 {
+                std::mem::swap(&mut t1, &mut t2);
+            }
+            tmin = tmin.max(t1);
+            tmax = tmax.min(t2);
+            if tmin > tmax {
+                return None;
+            }
+        }
+    }
+
+    if tmax < 0.0 || tmin > max_dist {
+        return None;
+    }
+    Some(tmin.max(0.0))
 }
