@@ -11,6 +11,7 @@ pub enum BlockType {
     Dirt = 3,
     Wood = 4,
     Torch = 5,
+    Leaves = 6,
 }
 
 impl BlockType {
@@ -21,6 +22,7 @@ impl BlockType {
             3 => Self::Dirt,
             4 => Self::Wood,
             5 => Self::Torch,
+            6 => Self::Leaves,
             _ => Self::Air,
         }
     }
@@ -31,7 +33,10 @@ impl BlockType {
 
     // Un blocco opaco blocca la luce e la collisione; aria e torcia la attraversano
     pub fn is_opaque(self) -> bool {
-        matches!(self, Self::Stone | Self::Grass | Self::Dirt | Self::Wood)
+        matches!(
+            self,
+            Self::Stone | Self::Grass | Self::Dirt | Self::Wood | Self::Leaves
+        )
     }
 
     // Livello di luce emesso dal blocco (0 = none)

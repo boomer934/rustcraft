@@ -1,5 +1,5 @@
 // RustCraft - Minecraft-like in Rust
-// Fase 4C: performance (re-mesh selettivo chunk dirty, buffer GPU keyed, unload chunk lontani)
+// Fase 5A: content (alberi nel world generation: tronco + chiome, border-safe)
 
 mod chunk;
 mod mesher;
@@ -39,7 +39,7 @@ use winit::window::WindowAttributes;
 use pollster::block_on;
 
 fn main() {
-    println!("RustCraft v0.1.0 - Fase 4C: performance (mesh selettivo, unload chunk)");
+    println!("RustCraft v0.1.0 - Fase 5A: content (alberi nel mondo)");
 
     let event_loop = EventLoop::new().unwrap();
     let mut app = App::new();
@@ -699,6 +699,7 @@ fn drop_item(block: BlockType) -> Option<Item> {
         BlockType::Dirt => Some(Item::Dirt),
         BlockType::Wood => Some(Item::Wood),
         BlockType::Torch => Some(Item::Torch),
+        BlockType::Leaves => None, // le foglie non dropano (come in Minecraft)
         BlockType::Air => None,
     }
 }

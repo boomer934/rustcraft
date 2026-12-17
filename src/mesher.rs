@@ -24,6 +24,7 @@ pub fn block_color(block: BlockType) -> [f32; 3] {
         BlockType::Dirt => [0.6, 0.4, 0.2],
         BlockType::Wood => [0.8, 0.6, 0.3],
         BlockType::Torch => [0.95, 0.8, 0.25],
+        BlockType::Leaves => [0.2, 0.55, 0.15],
     }
 }
 

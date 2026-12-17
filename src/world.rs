@@ -69,6 +69,59 @@ impl World {
         (3.0 + h).clamp(1.0, 15.0) as i32
     }
 
+    // Densita' degli alberi: noise con offset (decorrelato dall'altura del
+    // terreno). Ritorna la base del tronco (altezza superficie) se in questa
+    // colonna cresce un albero, altrimenti None. Deterministico su coordinate mondo.
+    fn tree_root(&self, wx: i32, wz: i32) -> Option<i32> {
+        let d = self
+            .simplex
+            .get([wx as f64 / 12.0 + 91.7, wz as f64 / 12.0 + 17.3]);
+        if d <= 0.5 {
+            return None;
+        }
+        let h = self.terrain_height(wx, wz);
+        // Tronco h+1..h+3 e chiome fino a h+5: deve stare in 0..16
+        if !(3..=10).contains(&h) {
+            return None;
+        }
+        Some(h)
+    }
+
+    // Scrive un albero radicato in coordinate mondo (wx, wz) con base h nel
+    // chunk (cx, cz): tronco Wood h+1..h+3, chiome Leaves 5x5 a h+3..h+4 e
+    // 3x3 a h+5 (solo dove c'e' aria). Le celle fuori dal chunk sono
+    // saltate: cosi' un albero radicato nel chunk vicino scrive anche le sue
+    // foglie dentro questo chunk.
+    fn grow_tree(&self, chunk: &mut Chunk, cx: i32, cz: i32, wx: i32, wz: i32, h: i32) {
+        const CS: i32 = CHUNK_SIZE as i32;
+        let lx = wx - cx * CS;
+        let lz = wz - cz * CS;
+        let inside = |x: i32, y: i32, z: i32| {
+            0 <= x && x < CS && 0 <= y && y < CS && 0 <= z && z < CS
+        };
+        // Tronco: 3 voxel sopra la superficie
+        for y in (h + 1)..=(h + 3) {
+            if inside(lx, y, lz) {
+                chunk.set(lx as usize, y as usize, lz as usize, BlockType::Wood);
+            }
+        }
+        // Chiome: 5x5 a h+3..h+4, 3x3 a h+5
+        for y in (h + 3)..=(h + 5) {
+            let r = if y == h + 5 { 1 } else { 2 };
+            for dx in -r..=r {
+                for dz in -r..=r {
+                    let (x, z) = (lx + dx, lz + dz);
+                    if !inside(x, y, z) {
+                        continue;
+                    }
+                    if chunk.get(x as usize, y as usize, z as usize) == BlockType::Air {
+                        chunk.set(x as usize, y as usize, z as usize, BlockType::Leaves);
+                    }
+                }
+            }
+        }
+    }
+
     // Genera un chunk collinare: herba in superficie, dirt sotto, stone in profondita
     fn generate_terrain(&self, cx: i32, cz: i32) -> Chunk {
         let mut chunk = Chunk::new();
@@ -88,6 +141,18 @@ impl World {
                         BlockType::Stone
                     };
                     chunk.blocks[Chunk::index(x, y, z)] = block;
+                }
+            }
+        }
+        // Alberi: scandisce le colonne del chunk con margine 2 (la chiome si
+        // estende fino a 2 voxel) cosi' gli alberi radicati nei chunk vicini
+        // scrivano anche dentro questo chunk.
+        let base_x = cx * CHUNK_SIZE as i32;
+        let base_z = cz * CHUNK_SIZE as i32;
+        for wx in (base_x - 2)..(base_x + CHUNK_SIZE as i32 + 2) {
+            for wz in (base_z - 2)..(base_z + CHUNK_SIZE as i32 + 2) {
+                if let Some(h) = self.tree_root(wx, wz) {
+                    self.grow_tree(&mut chunk, cx, cz, wx, wz, h);
                 }
             }
         }
@@ -428,5 +493,74 @@ mod tests {
         w.reseed_all_torches();
         assert_eq!(w.get(1, 0).unwrap().get_light(0, 5, 4), 2);
         assert_eq!(w.get(0, 0).unwrap().get_light(5, 5, 4), 13);
+    }
+
+    // Primo tronco trovato scansionando i chunk: (chunk, x, y base, z)
+    fn first_trunk(w: &World) -> Option<(ChunkPos, usize, usize, usize)> {
+        for (pos, c) in &w.chunks {
+            for x in 0..CHUNK_SIZE {
+                for z in 0..CHUNK_SIZE {
+                    for y in 0..CHUNK_SIZE {
+                        if c.get(x, y, z) == BlockType::Wood {
+                            return Some((*pos, x, y, z));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn trees_generate_in_world() {
+        let mut w = World::new();
+        w.ensure_loaded(0.0, 0.0, 1); // 3x3 chunk
+        let wood: usize = w
+            .chunks
+            .values()
+            .flat_map(|c| c.blocks.iter())
+            .filter(|b| **b == BlockType::Wood)
+            .count();
+        assert!(wood > 0, "nessun albero generato: densita' troppo bassa");
+        // Sanity: non puo' essere troppo fittamente popolato
+        assert!(wood < 20000, "troppi blocchi legno: densita' troppo alta");
+    }
+
+    #[test]
+    fn tree_shape_trunk_and_canopy() {
+        let mut w = World::new();
+        w.ensure_loaded(0.0, 0.0, 1);
+        let (pos, x, base, z) = first_trunk(&w).expect("nessun albero generato");
+        let c = w.get(pos.0, pos.1).unwrap();
+        // Superficie sotto il tronco: erba
+        assert_eq!(c.get(x, base - 1, z), BlockType::Grass);
+        // Tronco: 3 voxel Wood
+        assert_eq!(c.get(x, base, z), BlockType::Wood);
+        assert_eq!(c.get(x, base + 1, z), BlockType::Wood);
+        assert_eq!(c.get(x, base + 2, z), BlockType::Wood);
+        // Chiome: 5x5 a base+2..base+3 (il centro a base+3 era aria -> Leaves),
+        // 3x3 a base+4 (centro Leaves)
+        assert_eq!(c.get(x, base + 3, z), BlockType::Leaves);
+        assert_eq!(c.get(x, base + 4, z), BlockType::Leaves);
+        if x >= 2 && z >= 2 {
+            // angolo del 5x5 a base+3
+            assert_eq!(c.get(x - 2, base + 3, z - 2), BlockType::Leaves);
+        }
+    }
+
+    #[test]
+    fn tree_generation_is_chunk_local_and_deterministic() {
+        // Il chunk (1,0) deve uscire identico sia generato da solo sia
+        // generato insieme al vicino: gli alberi che attraversano il confine
+        // sono completi grazie al margine 2 nella scansione delle colonne.
+        let alone = World::new().generate_terrain(1, 0);
+        let mut w = World::new();
+        w.get_or_generate(0, 0);
+        w.get_or_generate(1, 0);
+        let together = w.get(1, 0).unwrap();
+        assert_eq!(alone.blocks[..], together.blocks[..]);
+        // Determinismo: stessa generazione due volte
+        let again = World::new().generate_terrain(1, 0);
+        assert_eq!(alone.blocks[..], again.blocks[..]);
     }
 }
