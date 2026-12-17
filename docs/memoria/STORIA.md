@@ -14,3 +14,4 @@
 - Completata sky light nel mesher (colonna libera = luce, altrimenti ombra 0.45) (commit 6dd0f98)
 - Completata generazione terreno collinare: simplex 2 ottave, grass/dirt/stone, spawn su superficie (commit 71b4a29)
 - Completati mobs base (src/mob.rs): spawn pig vicino al player (cap 8), AI wander, gravita+collisioni AABB (world.is_solid_box), rendering cubi con pipeline principale; cargo check OK, smoke run OK (commit 4d49d7b)
+- Completata fase 3E drop/interazione: inventario refactor a stack (Item/ItemStack, MAX_STACK 64), mining drop in inventario (erba->dirt), ray-AABB per colpimento mob, morte pig -> drop porkchop a terra (src/drops.rs) con pickup radius, right-click mangia (+4 fame) o posiziona blocco (consuma stack); cargo check OK, smoke run OK (commit 612ee2f)

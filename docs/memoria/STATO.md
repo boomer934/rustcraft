@@ -7,7 +7,7 @@
 - Stack: winit 0.30 + wgpu 22 + glam + serde + noise + image
 
 ## Ultimo aggiornamento
-- 2026-12-17: mobs base (spawn pig, AI wander, gravita+collisioni, rendering cubi); fase 3 quasi completa
+- 2026-12-17: fase 3E drop/interazione (inventario a stack Item/ItemStack, mining drop, pickup, cibo+ manger)
 
 ## Fasi completate
 - Fase 0: setup, piano, memoria, skeleton, push GitHub

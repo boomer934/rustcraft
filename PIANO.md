@@ -26,7 +26,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - [x] Inventario/hotbar + selezione slot
 - [ ] Crafting grid (2x2/3x3) + recipes
 - [ ] Furnace (cottura/fusione, fuel)
-- [ ] Mobs base (spawn, AI semplice, drop) — spawn/AIwander/rendering done, drop/interazione pending
+- [x] Mobs base (spawn, AI semplice, drop, interazione)
 - [ ] Cicli giorno/notte + luce (sky light + block light) — giorno/notte + sky light done, block light pending
 - [ ] Fluidi (acqua lava, flow simulato) — fase 2
 - [ ] Salvataggio/caricamento mondo (per chunk, su disco)
@@ -57,7 +57,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 
 ### Fase 3 — Sopravvivenza completa
 - [x] Vita/fame/danno/morte/respawn
-- [x] Mobs + AI base (wander, gravita, collisioni, rendering cubi; drop/interazione pending)
+- [x] Mobs + AI base (wander, gravita, collisioni, rendering, drop, interazione)
 - [x] Ciclo giorno/notte + sky light (block light/torce pending)
 - [ ] Sound
 

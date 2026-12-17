@@ -4,7 +4,7 @@
 - [x] Vita/fame/danno/morte/respawn (health bar HUD)
 - [x] Ciclo giorno/notte (sky color + luce)
 - [ ] Illuminazione block light/torce (sky light gia fatta)
-- [x] Mobs base (spawn, AI wander, rendering) — drop/interazione pending
+- [x] Mobs base (spawn, AI wander, rendering, drop, interazione)
 - [ ] Suoni (step, break/place, ambient)
 
 ## Fase 4 - Polish
