@@ -25,6 +25,7 @@ Scopo: clone di Minecraft in Rust (winit + wgpu) con modalita creativa/sopravviv
 - Menu: scena MainMenu/Playing/Paused; avvio sempre dal menu (il mondo si crea/carica dai bottoni); font pixel 5x7 in src/ui.rs (quad per run di bit); la modalita non e' salvata ("Continua" riparte in sopravvivenza)
 - Chunk dinamici: si generano fino a Chebyshev 2 dal player, si scaricano oltre 4 (`unload_far`, histeresi); alla generazione di chunk nuovi si risemina tutta la block light (`reseed_all_torches`: azzera i chunk + ri-propaga le torce) perche' la luce attraversi i confini
 - Alberi: `generate_terrain` scandisce le colonne del chunk con margine 2 (la chiome si estende a 2 voxel), cosi' un albero radicato nel chunk vicino scrive anche le sue foglie dentro questo chunk; la densita' e' simplex con offset su coordinate mondo (deterministico)
+- Crafting UI: E apre griglia 2x2, right-click su CraftingTable apre 3x3; la griglia aperta congela player (niente WASD/volo) e i click non interagiscono col mondo; layout crafting_layout(w,h,size) condiviso da disegno e hit-test (stessi rect per slot); chiusura (E/Esc) restituisce griglia+item in mano all'inventario (drop ai piedi se pieno); Esc chiude prima di pausare; right-click sul banco apre la griglia invece di mangiare/posare
 
 ## Trappole note
 - wgpu 22: Surface<'static> via transmute; depth_write_enabled/depth_compare sono valori plain; request_device(descriptor, None)

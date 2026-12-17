@@ -15,7 +15,7 @@
 
 ## Fase 5 - Content
 - [x] Alberi nel world generation (tronco + chiome, densita' noise, border-safe) — 5A
-- [ ] Crafting grid (2x2/3x3) + recipes
+- [x] Crafting grid (2x2/3x3) + recipes — 5B (logica shaped) + 5C (UI slot/output)
 - [ ] Furnace base
 - [ ] Biomi/caverne
 - [ ] Fluidi (acqua/lava, flow simulato)

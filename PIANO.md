@@ -24,7 +24,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - [x] Giocatore: movimento, gravità, collisioni AABB, camera FPS
 - [x] Blocca/distruggi/posiziona con raycast
 - [x] Inventario/hotbar + selezione slot
-- [ ] Crafting grid (2x2/3x3) + recipes
+- [x] Crafting grid (2x2/3x3) + recipes — recipes shaped (5B) + UI griglia/slot/output col mouse (5C)
 - [ ] Furnace (cottura/fusione, fuel)
 - [x] Mobs base (spawn, AI semplice, drop, interazione)
 - [x] Cicli giorno/notte + luce (sky light + block light) — giorno/notte, sky light e block light/torce (BFS) done
@@ -52,7 +52,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 ### Fase 2 — Interazione e inventory
 - [x] Raycast block break/place
 - [x] Hotbar + inventario
-- [ ] Crafting base
+- [x] Crafting base — recipes shaped (5B) + UI griglia 2x2/3x3 (5C)
 - [ ] Furnace base
 
 ### Fase 3 — Sopravvivenza completa
@@ -69,7 +69,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 
 ### Fase 5 — Content (post 0-4)
 - [x] Alberi nel world generation (tronco + chiome, densita' noise, border-safe) — 5A
-- [ ] Crafting grid (2x2/3x3) + recipes
+- [x] Crafting grid (2x2/3x3) + recipes — 5B (logica recipe) + 5C (UI: E 2x2, banco 3x3, slot mouse, output)
 - [ ] Furnace base
 - [ ] Biomi/caverne
 - [ ] Fluidi (acqua/lava, flow simulato)
@@ -86,5 +86,5 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - Decisioni su sicurezza/auth/deploy → solo agente principale.
 
 ## Prossimi passi
-1. Fasi 0-4 completate + 5A alberi: prossimo task = crafting grid (2x2/3x3) + recipes, furnace, biomi/caverne, fluidi o item rinviati
+1. Fasi 0-4 completate + 5A alberi + 5B/5C crafting (recipes + UI): prossimo task = furnace base, biomi/caverne, fluidi o item rinviati
 2. Opzionale/rinviato: meshing su thread, schermata opzioni, multi-slot di salvataggio, modalita nel salvataggio (ora "Continua" riparte in sopravvivenza), ambient sound
