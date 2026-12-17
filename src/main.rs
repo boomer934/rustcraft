@@ -7,13 +7,15 @@ mod world;
 mod renderer;
 mod camera;
 mod player;
+mod raycast;
 
-use chunk::CHUNK_SIZE;
+use chunk::{BlockType, CHUNK_SIZE};
 use mesher::mesh_chunk;
 use world::World;
 use renderer::Renderer;
 use camera::Camera;
 use player::Player;
+use raycast::raycast_voxel;
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -43,6 +45,7 @@ struct App {
     depth_texture: Option<wgpu::Texture>,
     depth_view: Option<wgpu::TextureView>,
     mouse_captured: bool,
+    last_mouse: Option<(f32, f32)>,
     last_time: std::time::Instant,
     keys_pressed: std::collections::HashSet<PhysicalKey>,
 }
@@ -58,6 +61,7 @@ impl App {
             depth_texture: None,
             depth_view: None,
             mouse_captured: false,
+            last_mouse: None,
             last_time: std::time::Instant::now(),
             keys_pressed: std::collections::HashSet::new(),
         }
@@ -69,6 +73,18 @@ impl App {
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             self.depth_texture = Some(texture);
             self.depth_view = Some(view);
+        }
+    }
+
+    // Ri-mesha tutto il mondo e re-uploada i buffer GPU.
+    // TODO: cleanup selettivo dei buffer del chunk modificato (ora riemeshiamo tutto: lento ma funziona)
+    fn remesh_all(&mut self) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.clear_meshes();
+            for chunk in self.world.chunks.values() {
+                let mesh = mesh_chunk(chunk);
+                renderer.upload_mesh(&mesh);
+            }
         }
     }
 
@@ -120,6 +136,11 @@ impl ApplicationHandler for App {
 
             let renderer = block_on(Renderer::new(&window));
             self.renderer = Some(renderer);
+
+            // Nascondi il cursore (mouse look con delta di posizione)
+            let _ = window.set_cursor_visible(false);
+            self.mouse_captured = true;
+
             self.window = Some(window);
             self.recreate_depth();
 
@@ -133,9 +154,6 @@ impl ApplicationHandler for App {
                     renderer.upload_mesh(&mesh);
                 }
             }
-
-            // Mouse capture: da implementare in fase 3 con raw-window-handle + pointer lock
-            // Per ora non catturiamo il mouse
         }
     }
 
@@ -166,6 +184,8 @@ impl ApplicationHandler for App {
                     renderer.resize(size);
                     self.recreate_depth();
                 }
+                // La posizione del cursore salta al resize: resetta il riferimento
+                self.last_mouse = None;
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == winit::event::ElementState::Pressed {
@@ -175,13 +195,54 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                // Click per跳跃
-                if state == winit::event::ElementState::Pressed && button == winit::event::MouseButton::Left {
-                    // placeholder: raycast in fase 3
+                if state == winit::event::ElementState::Pressed {
+                    // Raycast dalla camera
+                    let hit = raycast_voxel(&self.world, self.camera.position, self.camera.direction(), 6.0);
+                    match (button, hit) {
+                        // Sinistro: distrugui il blocco colpito
+                        (winit::event::MouseButton::Left, Some(hit)) => {
+                            if let Some(chunk) = self.world.get_mut(hit.chunk_pos.0, hit.chunk_pos.1) {
+                                chunk.set(hit.local.0, hit.local.1, hit.local.2, BlockType::Air);
+                            }
+                            self.remesh_all();
+                        }
+                        // Destro: posiziona erba sulla faccia colpita (voxel adiacente)
+                        (winit::event::MouseButton::Right, Some(hit)) => {
+                            let n = hit.normal;
+                            let px = hit.world_pos.0 + n.x as i32;
+                            let py = hit.world_pos.1 + n.y as i32;
+                            let pz = hit.world_pos.2 + n.z as i32;
+                            let cx = px.div_euclid(CHUNK_SIZE as i32);
+                            let cz = pz.div_euclid(CHUNK_SIZE as i32);
+                            if py >= 0 && py < CHUNK_SIZE as i32 {
+                                if let Some(chunk) = self.world.get_mut(cx, cz) {
+                                    let lx = px.rem_euclid(CHUNK_SIZE as i32) as usize;
+                                    let lz = pz.rem_euclid(CHUNK_SIZE as i32) as usize;
+                                    chunk.set(lx, py as usize, lz, BlockType::Grass);
+                                }
+                                self.remesh_all();
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }
             WindowEvent::CursorMoved { device_id: _, position } => {
-                // Mouse capture in fase 3
+                if self.mouse_captured {
+                    // Mouse look: delta rispetto alla posizione precedente
+                    match self.last_mouse {
+                        None => {
+                            self.last_mouse = Some((position.x as f32, position.y as f32));
+                        }
+                        Some((last_x, last_y)) => {
+                            let dx = position.x as f32 - last_x;
+                            let dy = position.y as f32 - last_y;
+                            self.camera.yaw_delta(dx * 0.15);
+                            self.camera.pitch_delta(-dy * 0.15);
+                            self.last_mouse = Some((position.x as f32, position.y as f32));
+                        }
+                    }
+                }
             }
             _ => {}
         }

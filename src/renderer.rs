@@ -243,6 +243,13 @@ impl Renderer {
         self.index_counts.push(index_count);
     }
 
+    // Svuota i buffer mesh (usato prima del re-upload completo dopo modifiche al mondo)
+    pub fn clear_meshes(&mut self) {
+        self.vertex_buffers.clear();
+        self.index_buffers.clear();
+        self.index_counts.clear();
+    }
+
     pub fn create_depth_texture(&self) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("depth_texture"),
