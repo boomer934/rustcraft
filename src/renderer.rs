@@ -2,7 +2,15 @@
 
 use crate::mesher::Mesh;
 use bytemuck::{Pod, Zeroable};
+use std::collections::HashMap;
 use wgpu::util::DeviceExt;
+
+// Buffer GPU di un chunk: sostituiti one by one dal re-mesh selettivo (fase 4C)
+pub struct ChunkGpu {
+    pub vertex_buffer: wgpu::Buffer,
+    pub index_buffer: wgpu::Buffer,
+    pub index_count: u32,
+}
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
@@ -28,9 +36,9 @@ pub struct Renderer {
     pub render_pipeline: wgpu::RenderPipeline,
     pub camera_buffer: wgpu::Buffer,
     pub camera_bind_group: wgpu::BindGroup,
-    pub vertex_buffers: Vec<wgpu::Buffer>,
-    pub index_buffers: Vec<wgpu::Buffer>,
-    pub index_counts: Vec<u32>,
+    // Mesh per chunk keyed da (cx, cz): upload_mesh sostituisce la voce,
+    // remove_mesh la elimina (unload chunk lontani)
+    pub chunk_meshes: HashMap<(i32, i32), ChunkGpu>,
     // HUD (hotbar): pipeline senza camera uniform, senza depth
     pub hud_pipeline: wgpu::RenderPipeline,
     pub hud_vertex_buffer: Option<wgpu::Buffer>,
@@ -252,9 +260,7 @@ impl Renderer {
             render_pipeline,
             camera_buffer,
             camera_bind_group: bind_group,
-            vertex_buffers: Vec::new(),
-            index_buffers: Vec::new(),
-            index_counts: Vec::new(),
+            chunk_meshes: HashMap::new(),
             hud_pipeline,
             hud_vertex_buffer: None,
             hud_index_buffer: None,
@@ -273,8 +279,11 @@ impl Renderer {
         }
     }
 
-    pub fn upload_mesh(&mut self, mesh: &Mesh) {
+    // Upload del mesh di un chunk: sostituisce i buffer della voce (cx, cz).
+    // Mesh vuota: la voce viene rimossa (il chunk non si disegna piu')
+    pub fn upload_mesh(&mut self, mesh: &Mesh, pos: (i32, i32)) {
         if mesh.vertices.is_empty() {
+            self.chunk_meshes.remove(&pos);
             return;
         }
 
@@ -305,16 +314,24 @@ impl Renderer {
 
         let index_count = mesh.indices.len() as u32;
 
-        self.vertex_buffers.push(vertex_buffer);
-        self.index_buffers.push(index_buffer);
-        self.index_counts.push(index_count);
+        self.chunk_meshes.insert(
+            pos,
+            ChunkGpu {
+                vertex_buffer,
+                index_buffer,
+                index_count,
+            },
+        );
     }
 
-    // Svuota i buffer mesh (usato prima del re-upload completo dopo modifiche al mondo)
+    // Svuota i buffer mesh (usato al ritorno al menu / prima del mesh completo)
     pub fn clear_meshes(&mut self) {
-        self.vertex_buffers.clear();
-        self.index_buffers.clear();
-        self.index_counts.clear();
+        self.chunk_meshes.clear();
+    }
+
+    // Rimuove i buffer di un chunk (unload: il chunk non si disegna piu')
+    pub fn remove_mesh(&mut self, pos: (i32, i32)) {
+        self.chunk_meshes.remove(&pos);
     }
 
     // Upload del mesh HUD (quadranti in NDC, sostituisce i buffer precedenti)
@@ -465,10 +482,10 @@ impl Renderer {
             rpass.set_pipeline(&self.render_pipeline);
             rpass.set_bind_group(0, &self.camera_bind_group, &[]);
 
-            for (i, ib) in self.index_buffers.iter().enumerate() {
-                rpass.set_vertex_buffer(0, self.vertex_buffers[i].slice(..));
-                rpass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                rpass.draw_indexed(0..self.index_counts[i], 0, 0..1);
+            for m in self.chunk_meshes.values() {
+                rpass.set_vertex_buffer(0, m.vertex_buffer.slice(..));
+                rpass.set_index_buffer(m.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                rpass.draw_indexed(0..m.index_count, 0, 0..1);
             }
 
             // Mob: cubi nel mondo con la pipeline principale (camera uniform + depth)

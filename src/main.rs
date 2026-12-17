@@ -1,5 +1,5 @@
 // RustCraft - Minecraft-like in Rust
-// Fase 4B: menu completo (main/pausa) + modalita sopravvivenza/creativa
+// Fase 4C: performance (re-mesh selettivo chunk dirty, buffer GPU keyed, unload chunk lontani)
 
 mod chunk;
 mod mesher;
@@ -20,7 +20,7 @@ use chunk::{BlockType, CHUNK_SIZE};
 use mesher::{block_color, mesh_chunk, Mesh, Vertex};
 use inventory::{Inventory, Item};
 use survival::{Survival, MAX_HUNGER};
-use world::World;
+use world::{ChunkPos, World};
 use renderer::Renderer;
 use camera::Camera;
 use player::Player;
@@ -39,7 +39,7 @@ use winit::window::WindowAttributes;
 use pollster::block_on;
 
 fn main() {
-    println!("RustCraft v0.1.0 - Fase 4B: menu e modalita di gioco");
+    println!("RustCraft v0.1.0 - Fase 4C: performance (mesh selettivo, unload chunk)");
 
     let event_loop = EventLoop::new().unwrap();
     let mut app = App::new();
@@ -130,14 +130,28 @@ impl App {
         }
     }
 
-    // Ri-mesha tutto il mondo e re-uploada i buffer GPU.
-    // TODO: cleanup selettivo dei buffer del chunk modificato (ora riemeshiamo tutto: lento ma funziona)
-    fn remesh_all(&mut self) {
-        if let Some(renderer) = &mut self.renderer {
-            renderer.clear_meshes();
-            for (pos, chunk) in self.world.chunks.iter() {
-                let mesh = mesh_chunk(chunk, &self.world, pos.0, pos.1);
-                renderer.upload_mesh(&mesh);
+    // Ri-mesha solo i chunk dirty e sostituisce i loro buffer GPU (keyed da
+    // (cx, cz)): una modifica al mondo marca dirty al piu' una regione 3x3
+    // (chunk modificato + vicini + raggio luce), non piu' tutto il mondo.
+    fn remesh_dirty(&mut self) {
+        let Some(renderer) = &mut self.renderer else {
+            return;
+        };
+        let dirty: Vec<ChunkPos> = self
+            .world
+            .chunks
+            .iter()
+            .filter(|(_, c)| c.dirty)
+            .map(|(p, _)| *p)
+            .collect();
+        for pos in dirty {
+            let mesh = {
+                let chunk = self.world.get(pos.0, pos.1).unwrap();
+                mesh_chunk(chunk, &self.world, pos.0, pos.1)
+            };
+            renderer.upload_mesh(&mesh, (pos.0, pos.1));
+            if let Some(chunk) = self.world.get_mut(pos.0, pos.1) {
+                chunk.dirty = false;
             }
         }
     }
@@ -214,7 +228,7 @@ impl App {
         self.drops.clear();
         self.scene = Scene::Playing;
         self.set_cursor(false);
-        self.remesh_all();
+        self.remesh_dirty();
     }
 
     // Continua dal salvataggio: la modalita non e' salvata, si riparte in sopravvivenza
@@ -224,7 +238,7 @@ impl App {
         }
         self.mode = Mode::Survival;
         self.player.fly = false;
-        self.remesh_all();
+        self.remesh_dirty();
         self.scene = Scene::Playing;
         self.set_cursor(false);
         true
@@ -555,8 +569,20 @@ impl App {
         // Camera segue player
         self.camera.position = self.player.position + glam::Vec3::Y * 1.6;
 
-        // Genera chunk attorno al player se necessario
-        self.world.ensure_loaded(self.player.position.x, self.player.position.z, 2);
+        // Genera chunk attorno al player se necessario; scarica quelli lontani
+        // (histeresi: si tengono fino a Chebyshev 4, se ne generano fino a 2)
+        self.world
+            .ensure_loaded(self.player.position.x, self.player.position.z, 2);
+        let removed = self
+            .world
+            .unload_far(self.player.position.x, self.player.position.z, 4);
+        if !removed.is_empty() {
+            if let Some(renderer) = &mut self.renderer {
+                for pos in removed {
+                    renderer.remove_mesh((pos.0, pos.1));
+                }
+            }
+        }
 
         // Mobs: despawn se lontano o nel vuoto, spawn vicino, update AI
         let pp = self.player.position;
@@ -872,7 +898,8 @@ impl ApplicationHandler for App {
                                 if let Some(s) = &mut self.sounds {
                                     s.break_block();
                                 }
-                                self.remesh_all();
+                                self.world.mark_dirty_around(gx, gz, 1);
+                                self.remesh_dirty();
                             }
                         }
                         // Destro: mangia il cibo selezionato oppure posiziona il blocco
@@ -913,7 +940,8 @@ impl ApplicationHandler for App {
                                         if let Some(s) = &mut self.sounds {
                                             s.place_block();
                                         }
-                                        self.remesh_all();
+                                        self.world.mark_dirty_around(px, pz, 1);
+                                        self.remesh_dirty();
                                     }
                                 }
                             }

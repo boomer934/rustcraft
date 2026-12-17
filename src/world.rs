@@ -91,7 +91,7 @@ impl World {
                 }
             }
         }
-        chunk.dirty = false; // appena generato
+        chunk.dirty = true; // appena generato: va meshato
         chunk
     }
 
@@ -243,16 +243,81 @@ impl World {
         self.reseed_torches_around(px, py, pz);
     }
 
-    // Genera chunks in un radius attorno a (px, pz) in coordinate mondo
+    // Genera chunks in un radius attorno a (px, pz) in coordinate mondo.
+    // I chunk nuovi nascono con block light azzerata: se ne' stato generato
+    // qualcuno, riseminiamo tutta la luce (reseed_all_torches) perche' la
+    // luce delle torce vicine attraversi il confine verso i chunk nuovi.
     pub fn ensure_loaded(&mut self, px: f32, pz: f32, radius: i32) {
         let cx = (px / CHUNK_SIZE as f32).floor() as i32;
         let cz = (pz / CHUNK_SIZE as f32).floor() as i32;
 
+        let mut generated = false;
         for dx in -radius..=radius {
             for dz in -radius..=radius {
-                self.get_or_generate(cx + dx, cz + dz);
+                let pos = ChunkPos(cx + dx, cz + dz);
+                if !self.chunks.contains_key(&pos) {
+                    let chunk = self.generate_terrain(cx + dx, cz + dz);
+                    self.chunks.insert(pos, chunk);
+                    generated = true;
+                }
             }
         }
+        if generated {
+            self.reseed_all_torches();
+        }
+    }
+
+    // Risemina la block light: azzera i chunk caricati e ri-propaga ogni
+    // torcia. La luce di un voxel e' il max dei contributi delle torce, e
+    // la ri-propagazione partendo da zero e' l'unico modo corretto di
+    // ripristinare la luce oltre i confini dei chunk appena generati (una
+    // ri-propagazione incrementale salterbbe le celle gia' illuminate e
+    // non raggiungerebbe i voxel piu' scuri del chunk nuovo).
+    pub fn reseed_all_torches(&mut self) {
+        for chunk in self.chunks.values_mut() {
+            for l in chunk.block_light.iter_mut() {
+                *l = 0;
+            }
+        }
+        let torches: Vec<(i32, i32, i32)> = self.torches.clone();
+        for (tx, ty, tz) in torches {
+            self.propagate_light(tx, ty, tz, 14);
+        }
+    }
+
+    // Marca dirty una regione di chunk (Chebyshev in chunk) attorno a (wx, wz).
+    // Dopo una modifica al mondo: il chunk modificato, i vicini (facce ai
+    // confini) e la regione della block light (raggio 15 voxel = al piu' 1
+    // chunk di distanza).
+    pub fn mark_dirty_around(&mut self, wx: i32, wz: i32, radius: i32) {
+        const CS: i32 = CHUNK_SIZE as i32;
+        let cx = wx.div_euclid(CS);
+        let cz = wz.div_euclid(CS);
+        for dx in -radius..=radius {
+            for dz in -radius..=radius {
+                if let Some(chunk) = self.get_mut(cx + dx, cz + dz) {
+                    chunk.dirty = true;
+                }
+            }
+        }
+    }
+
+    // Scarica i chunk oltre il raggio (Chebyshev) dal chunk di (px, pz).
+    // Ritorna le posizioni rimosse per liberare i buffer GPU. La luce delle
+    // torce viene riseminata al ricaricamento (ensure_loaded).
+    pub fn unload_far(&mut self, px: f32, pz: f32, keep_radius: i32) -> Vec<ChunkPos> {
+        const CS: i32 = CHUNK_SIZE as i32;
+        let cx = (px / CHUNK_SIZE as f32).floor() as i32;
+        let cz = (pz / CHUNK_SIZE as f32).floor() as i32;
+        let mut removed = Vec::new();
+        self.chunks.retain(|pos, _| {
+            let far = (pos.0 - cx).abs() > keep_radius || (pos.1 - cz).abs() > keep_radius;
+            if far {
+                removed.push(*pos);
+            }
+            !far
+        });
+        removed
     }
 }
 
@@ -307,5 +372,61 @@ mod tests {
         assert_eq!(c1.get_light(0, 5, 4), 0);
         assert_eq!(c1.get_light(4, 5, 4), 14); // torcia vicina (world 20) riseminata
         assert_eq!(w.torches, vec![(20, 5, 4)]);
+    }
+
+    #[test]
+    fn generated_chunks_are_dirty() {
+        let mut w = World::new();
+        w.ensure_loaded(0.0, 0.0, 1);
+        // 3x3 chunk generati: tutti da meshare
+        assert!(w.chunks.values().all(|c| c.dirty));
+    }
+
+    #[test]
+    fn mark_dirty_around_sets_chunk_region() {
+        let mut w = World::new();
+        w.ensure_loaded(0.0, 0.0, 1);
+        for c in w.chunks.values_mut() {
+            c.dirty = false;
+        }
+        w.mark_dirty_around(8, 8, 1);
+        // regione 3x3 attorno al chunk (0,0): tutti dirty
+        assert!(w.chunks.values().all(|c| c.dirty));
+        // radius 0: solo il chunk centrale
+        for c in w.chunks.values_mut() {
+            c.dirty = false;
+        }
+        w.mark_dirty_around(20, 20, 0); // chunk (1,1)
+        assert!(w.get(1, 1).unwrap().dirty);
+        assert!(!w.get(0, 0).unwrap().dirty);
+        assert!(!w.get(1, 0).unwrap().dirty);
+    }
+
+    #[test]
+    fn unload_far_removes_distant_chunks() {
+        let mut w = World::new();
+        w.ensure_loaded(0.0, 0.0, 2); // 5x5 = 25 chunk
+        assert_eq!(w.chunks.len(), 25);
+        // player vicino: tutto entro il raggio di 4
+        assert!(w.unload_far(8.0, 8.0, 4).is_empty());
+        // player lontano (chunk 4,4): tiene solo il chunk a Chebyshev <= 2
+        let removed = w.unload_far(64.0, 64.0, 2);
+        assert_eq!(removed.len(), 24);
+        assert_eq!(w.chunks.len(), 1);
+        assert!(w.get(2, 2).is_some());
+    }
+
+    #[test]
+    fn reseed_restores_cross_chunk_torch_light() {
+        let mut w = world_with_chunks(); // chunk vuoti (0,0) e (1,0)
+        w.place_torch(4, 5, 4);
+        assert_eq!(w.get(1, 0).unwrap().get_light(0, 5, 4), 2); // luce oltre il confine
+        // Simula unload/reload del chunk (1,0): luce azzerata come chunk nuovo
+        w.chunks.insert(ChunkPos(1, 0), Chunk::new());
+        assert_eq!(w.get(1, 0).unwrap().get_light(0, 5, 4), 0);
+        // Il reseed alla generazione ripristina la luce attraversata dal confine
+        w.reseed_all_torches();
+        assert_eq!(w.get(1, 0).unwrap().get_light(0, 5, 4), 2);
+        assert_eq!(w.get(0, 0).unwrap().get_light(5, 5, 4), 13);
     }
 }
