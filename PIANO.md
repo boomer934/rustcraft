@@ -25,7 +25,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - [x] Blocca/distruggi/posiziona con raycast
 - [x] Inventario/hotbar + selezione slot
 - [x] Crafting grid (2x2/3x3) + recipes — recipes shaped (5B) + UI griglia/slot/output col mouse (5C)
-- [ ] Furnace (cottura/fusione, fuel)
+- [x] Furnace (cottura/fusione, fuel) — furnace base 5E: 3 ricette, UI pannello, fuel; fusioni multiple/shift-rapid pending
 - [x] Mobs base (spawn, AI semplice, drop, interazione)
 - [x] Cicli giorno/notte + luce (sky light + block light) — giorno/notte, sky light e block light/torce (BFS) done
 - [ ] Fluidi (acqua lava, flow simulato) — fase 2
@@ -53,7 +53,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - [x] Raycast block break/place
 - [x] Hotbar + inventario
 - [x] Crafting base — recipes shaped (5B) + UI griglia 2x2/3x3 (5C)
-- [ ] Furnace base
+- [x] Furnace base — 5E
 
 ### Fase 3 — Sopravvivenza completa
 - [x] Vita/fame/danno/morte/respawn
@@ -70,7 +70,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 ### Fase 5 — Content (post 0-4)
 - [x] Alberi nel world generation (tronco + chiome, densita' noise, border-safe) — 5A
 - [x] Crafting grid (2x2/3x3) + recipes — 5B (logica recipe) + 5C (UI: E 2x2, banco 3x3, slot mouse, output)
-- [ ] Furnace base
+- [x] Furnace base — 5E (stato per posizione, 3 ricette, UI pannello, save v2)
 - [x] Biomi/caverne — 5D (desert/prateria + caverne noise 3D)
 - [ ] Fluidi (acqua/lava, flow simulato)
 
@@ -86,5 +86,5 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - Decisioni su sicurezza/auth/deploy → solo agente principale.
 
 ## Prossimi passi
-1. Fasi 0-4 completate + 5A alberi + 5B/5C crafting + 5D biomi/caverne: prossimo task = furnace base o fluidi (acqua/lava)
+1. Fasi 0-4 completate + 5A alberi + 5B/5C crafting + 5D biomi/caverne + 5E furnace base: prossimo task = fluidi (acqua/lava, flow simulato), ultimo item aperto della Fase 5
 2. Opzionale/rinviato: meshing su thread, schermata opzioni, multi-slot di salvataggio, modalita nel salvataggio (ora "Continua" riparte in sopravvivenza), ambient sound

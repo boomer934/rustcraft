@@ -7,7 +7,7 @@
 - Stack: winit 0.30 + wgpu 22 + glam + noise + serde/bincode + rodio + image
 
 ## Ultimo aggiornamento
-- 2026-12-17: fase 5D biomi (desert/prateria) + caverne noise 3D nel terrain
+- 2026-12-17: fase 5E furnace base (stato per posizione, 3 ricette, UI pannello, save v2)
 
 ## Fasi completate
 - Fase 0: setup, piano, memoria, skeleton, push GitHub
@@ -22,9 +22,10 @@
 - Fase 5B: crafting recipes shaped (src/crafting.rs: Recipe/RECIPES/match_recipe con bounding box; item Planks/Stick/CraftingTable + blocchi Planks=7/CraftingTable=8)
 - Fase 5C: crafting UI (griglia 2x2 con E, 3x3 col banco da lavoro, slot mouse prendi/metti/scambia, output recipe, item in mano al cursore, chiusura con E/Esc restituisce gli item)
 - Fase 5D: biomi + caverne (Biome::Plains/Desert da noise 2D offset; BlockType::Sand id 9 + Item::Sand; scavo caverne noise 3D nel sottosuolo, superficie sempre intatta)
+- Fase 5E: furnace base (BlockType::Furnace/Glass, src/furnace.rs FurnaceState, 3 ricette, UI pannello, save v2)
 
 ## Prossima fase
-- Fasi 0-4 completate + 5A alberi + 5B/5C crafting + 5D biomi/caverne; restano item rinviati/opzionali: meshing su thread, schermata opzioni, multi-slot di salvataggio, modalita nel salvataggio, ambient sound; o le feature tracklist non fatte (furnace, fluidi)
+- Fasi 0-4 completate + 5A-5E tranne fluidi; prossimo task = fluidi (acqua/lava, flow simulato), ultimo item aperto della Fase 5; restano item rinviati/opzionali: meshing su thread, schermata opzioni, multi-slot di salvataggio, modalita nel salvataggio, ambient sound
 
 ## Note tecniche
 - wgpu 22: Surface<'static> via transmute; depth_write_enabled/depth_compare sono valori plain; request_device(descriptor, None)
@@ -39,3 +40,4 @@
 - Alberi: generati in generate_terrain scandendo le colonne del chunk con margine 2 (la chiome si estende a 2 voxel) cosi' gli alberi radicati nel chunk vicino scrivano anche dentro questo chunk; densita' = simplex con offset su coordinate mondo; tronco Wood h+1..h+3, chiome Leaves 5x5 a h+3..h+4 e 3x3 a h+5; h solo 3..10 per stare in 0..16; le foglie non dropano
 - Crafting UI: stato CraftingUi{open,size,grid[9],held} in main.rs; layout crafting_layout(w,h,size) condiviso da disegno (push_crafting_mesh) e click (crafting_click); griglia row-major size*size; slot_merge gestisce prendi/metti/scambia/mixa (left tutto, right 1 item); take_craft_output consuma 1 per cella solo se inventory.add riesce; chiusura (E/Esc) restituisce grid+held all'inventario (drop ai piedi se pieno); con griglia aperta niente WASD/volo e i click non interagiscono col mondo; right-click sul banco apre 3x3 invece di mangiare/posare
 - Biomi/caverne: biome_at(wx,wz) = simplex offset (scale 80, soglia 0.25) -> Desert = superficie Sand + 3 layer Sand, nessun albero; is_cave(wx,wy,wz) = simplex 3D (scale 20, soglia 0.45) scavata solo in 1..h (superficie e y=0 mai scavate: spawn sicuro); id save Item::Sand = 10 (aggiunto in coda: save vecchi restano validi)
+- Furnace: is_opaque (luce) separata da is_solid (collisione + culling mesher): Glass e' solida ma passa luce, il mesher culla su is_solid; World.furnaces HashMap<(i32,i32,i32), FurnaceState> per posizione (contenuti indipendenti), tick_furnaces in update() anche con UI chiusa; rottura furnace perde stato (v1, documentato); un tick di furnace avanza solo se il fuel copre tutto il dt (fuel finito a meta' = pausa col progresso); SAVE_VERSION 2 (layout cambiato: furnaces nel SaveData, v1 rifiutato graceful -> "Continua" nascosto); item id in coda: Charcoal 11, CookedPorkchop 12, Glass 13, Furnace 14
