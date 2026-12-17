@@ -16,6 +16,7 @@ pub enum Item {
     Planks,
     Stick,
     CraftingTable,
+    Sand,
 }
 
 impl Item {
@@ -31,6 +32,7 @@ impl Item {
             Item::Planks => Some(BlockType::Planks),
             Item::Stick => None, // non posizionabile
             Item::CraftingTable => Some(BlockType::CraftingTable),
+            Item::Sand => Some(BlockType::Sand),
         }
     }
 

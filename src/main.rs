@@ -1,5 +1,5 @@
 // RustCraft - Minecraft-like in Rust
-// Fase 5C: content (alberi nel mondo + crafting UI: griglia 2x2/3x3, recipe, slot col mouse)
+// Fase 5D: content (biomi deserto/prateria + caverne noise 3D nel terrain)
 
 mod chunk;
 mod mesher;
@@ -41,7 +41,7 @@ use winit::window::WindowAttributes;
 use pollster::block_on;
 
 fn main() {
-    println!("RustCraft v0.1.0 - Fase 5C: content (alberi + crafting UI)");
+    println!("RustCraft v0.1.0 - Fase 5D: content (biomi + caverne)");
 
     let event_loop = EventLoop::new().unwrap();
     let mut app = App::new();
@@ -1029,6 +1029,7 @@ fn drop_item(block: BlockType) -> Option<Item> {
         BlockType::Leaves => None, // le foglie non dropano (come in Minecraft)
         BlockType::Planks => Some(Item::Planks),
         BlockType::CraftingTable => Some(Item::CraftingTable),
+        BlockType::Sand => Some(Item::Sand),
         BlockType::Air => None,
     }
 }

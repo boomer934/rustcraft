@@ -36,7 +36,7 @@ pub struct SaveData {
     pub selected: usize,
 }
 
-// Item -> id numerico (1..5 allineati a BlockType, 6 = Porkchop)
+// Item -> id numerico (1..5 allineati a BlockType, 6 = Porkchop, 7+ = item non-blocco/sand)
 fn item_to_id(item: Item) -> u8 {
     match item {
         Item::Stone => 1,
@@ -48,6 +48,7 @@ fn item_to_id(item: Item) -> u8 {
         Item::Planks => 7,
         Item::Stick => 8,
         Item::CraftingTable => 9,
+        Item::Sand => 10,
     }
 }
 
@@ -62,6 +63,7 @@ fn item_from_id(id: u8) -> Option<Item> {
         7 => Some(Item::Planks),
         8 => Some(Item::Stick),
         9 => Some(Item::CraftingTable),
+        10 => Some(Item::Sand),
         _ => None, // 255 e altri: slot vuoto
     }
 }

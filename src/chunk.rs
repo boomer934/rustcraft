@@ -14,6 +14,7 @@ pub enum BlockType {
     Leaves = 6,
     Planks = 7,
     CraftingTable = 8,
+    Sand = 9,
 }
 
 impl BlockType {
@@ -27,6 +28,7 @@ impl BlockType {
             6 => Self::Leaves,
             7 => Self::Planks,
             8 => Self::CraftingTable,
+            9 => Self::Sand,
             _ => Self::Air,
         }
     }
@@ -46,6 +48,7 @@ impl BlockType {
                 | Self::Leaves
                 | Self::Planks
                 | Self::CraftingTable
+                | Self::Sand
         )
     }
 

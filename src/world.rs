@@ -7,6 +7,13 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ChunkPos(pub i32, pub i32); // (cx, cz)
 
+// Bioma di una colonna: sceglie i blocchi di superficie (erba o sabbia)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Biome {
+    Plains,
+    Desert,
+}
+
 pub struct World {
     pub chunks: HashMap<ChunkPos, Chunk>,
     // Posizioni mondo di tutte le torce piazzate (per il refresh della luce)
@@ -69,10 +76,38 @@ impl World {
         (3.0 + h).clamp(1.0, 15.0) as i32
     }
 
+    // Bioma della colonna (wx, wz): noise 2D con offset (decorrelato dall'altura).
+    // Deterministico su coordinate mondo.
+    fn biome_at(&self, wx: i32, wz: i32) -> Biome {
+        let t = self
+            .simplex
+            .get([wx as f64 / 80.0 + 31.4, wz as f64 / 80.0 + 77.7]);
+        if t > 0.25 {
+            Biome::Desert
+        } else {
+            Biome::Plains
+        }
+    }
+
+    // Caverna: noise 3D con offset. Sopra la soglia il voxel e' aria (camera
+    // o bolgia sotterranea). Deterministico su coordinate mondo.
+    fn is_cave(&self, wx: i32, wy: i32, wz: i32) -> bool {
+        let n = self.simplex.get([
+            wx as f64 / 20.0 + 57.1,
+            wy as f64 / 20.0 + 12.9,
+            wz as f64 / 20.0 + 83.3,
+        ]);
+        n > 0.45
+    }
+
     // Densita' degli alberi: noise con offset (decorrelato dall'altura del
     // terreno). Ritorna la base del tronco (altezza superficie) se in questa
     // colonna cresce un albero, altrimenti None. Deterministico su coordinate mondo.
     fn tree_root(&self, wx: i32, wz: i32) -> Option<i32> {
+        // Nel deserto non crescono alberi
+        if self.biome_at(wx, wz) == Biome::Desert {
+            return None;
+        }
         let d = self
             .simplex
             .get([wx as f64 / 12.0 + 91.7, wz as f64 / 12.0 + 17.3]);
@@ -122,7 +157,9 @@ impl World {
         }
     }
 
-    // Genera un chunk collinare: herba in superficie, dirt sotto, stone in profondita
+    // Genera un chunk collinare: superficie e sottosuolo per bioma (prateria:
+    // erba/dirt, deserto: sabbia), stone in profondita; poi le caverne sono
+    // scavate con noise 3D sotto la superficie (la superficie resta intatta).
     fn generate_terrain(&self, cx: i32, cz: i32) -> Chunk {
         let mut chunk = Chunk::new();
         for x in 0..CHUNK_SIZE {
@@ -130,15 +167,31 @@ impl World {
                 let wx = cx * CHUNK_SIZE as i32 + x as i32;
                 let wz = cz * CHUNK_SIZE as i32 + z as i32;
                 let h = self.terrain_height(wx, wz) as usize;
+                let desert = self.biome_at(wx, wz) == Biome::Desert;
                 for y in 0..CHUNK_SIZE {
                     let block = if y > h {
                         BlockType::Air
                     } else if y == h {
-                        BlockType::Grass
+                        if desert {
+                            BlockType::Sand
+                        } else {
+                            BlockType::Grass
+                        }
                     } else if y + 3 >= h {
-                        BlockType::Dirt
+                        if desert {
+                            BlockType::Sand
+                        } else {
+                            BlockType::Dirt
+                        }
                     } else {
                         BlockType::Stone
+                    };
+                    // Caverna: scavo 3D noise nel sottosuolo (1..h); il voxel
+                    // di superficie (y == h) e il piano y = 0 restano sempre solidi
+                    let block = if y >= 1 && y < h && self.is_cave(wx, y as i32, wz) {
+                        BlockType::Air
+                    } else {
+                        block
                     };
                     chunk.blocks[Chunk::index(x, y, z)] = block;
                 }
@@ -562,5 +615,71 @@ mod tests {
         // Determinismo: stessa generazione due volte
         let again = World::new().generate_terrain(1, 0);
         assert_eq!(alone.blocks[..], again.blocks[..]);
+    }
+
+    #[test]
+    fn desert_biome_generates_sand() {
+        let mut w = World::new();
+        w.ensure_loaded(0.0, 0.0, 3); // 7x7 = 49 chunk
+        let sand: usize = w
+            .chunks
+            .values()
+            .flat_map(|c| c.blocks.iter())
+            .filter(|b| **b == BlockType::Sand)
+            .count();
+        assert!(sand > 0, "nessun deserto generato");
+        // In una colonna desertica la superficie e' sabbia (mai erba)
+        let mut checked = 0;
+        for (pos, c) in &w.chunks {
+            for x in 0..CHUNK_SIZE {
+                for z in 0..CHUNK_SIZE {
+                    let wx = pos.0 * CHUNK_SIZE as i32 + x as i32;
+                    let wz = pos.1 * CHUNK_SIZE as i32 + z as i32;
+                    if w.biome_at(wx, wz) == Biome::Desert {
+                        let h = w.terrain_height(wx, wz);
+                        assert_eq!(c.get(x, h as usize, z), BlockType::Sand);
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 0);
+        eprintln!("colonne desertiche: {checked}, blocchi sabbia: {sand}");
+    }
+
+    #[test]
+    fn caves_carve_underground_but_keep_surface() {
+        let mut w = World::new();
+        w.ensure_loaded(0.0, 0.0, 2); // 5x5 chunk
+        let mut underground_air = 0usize;
+        let mut underground_total = 0usize;
+        for (pos, c) in &w.chunks {
+            for x in 0..CHUNK_SIZE {
+                for z in 0..CHUNK_SIZE {
+                    let wx = pos.0 * CHUNK_SIZE as i32 + x as i32;
+                    let wz = pos.1 * CHUNK_SIZE as i32 + z as i32;
+                    let h = w.terrain_height(wx, wz);
+                    // La superficie non viene mai scavata (spawn sicuro)
+                    assert_ne!(c.get(x, h as usize, z), BlockType::Air);
+                    for y in 1..h {
+                        underground_total += 1;
+                        if c.get(x, y as usize, z) == BlockType::Air {
+                            underground_air += 1;
+                        }
+                    }
+                }
+            }
+        }
+        let frac = underground_air as f64 / underground_total as f64;
+        assert!(underground_air > 0, "nessuna caverna scavata");
+        assert!(frac < 0.30, "caverne troppo dense: {:.3}", frac);
+        eprintln!("aria sottosuolo: {}/{} ({:.1}%)", underground_air, underground_total, frac * 100.0);
+    }
+
+    #[test]
+    fn caves_and_biomes_are_deterministic() {
+        let a = World::new().generate_terrain(2, 3);
+        let b = World::new().generate_terrain(2, 3);
+        assert_eq!(a.blocks[..], b.blocks[..]);
     }
 }
