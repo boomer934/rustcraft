@@ -13,5 +13,12 @@
 - [x] Performance: re-mesh selettivo chunk dirty, buffer GPU keyed, unload distance (4C) — meshing su thread rinviato (opzionale)
 - [x] Build release + test (opt-level 3 + LTO; exe ~7.7 MB; cargo test --release 16/16; smoke release OK)
 
+## Fase 5 - Content
+- [x] Alberi nel world generation (tronco + chiome, densita' noise, border-safe) — 5A
+- [ ] Crafting grid (2x2/3x3) + recipes
+- [ ] Furnace base
+- [ ] Biomi/caverne
+- [ ] Fluidi (acqua/lava, flow simulato)
+
 ## Blocker
 - Nessuno

@@ -7,7 +7,7 @@
 - Stack: winit 0.30 + wgpu 22 + glam + noise + serde/bincode + rodio + image
 
 ## Ultimo aggiornamento
-- 2026-12-17: fase 4D build release (opt-level 3 + LTO, exe ~7.7 MB, test e smoke OK in release)
+- 2026-12-17: fase 5A alberi nel world generation (tronco+chiome border-safe, densita' noise, Leaves block nuovo)
 
 ## Fasi completate
 - Fase 0: setup, piano, memoria, skeleton, push GitHub
@@ -18,9 +18,10 @@
 - Fase 4B: menu completo (main/pausa, bottoni con hover, font pixel, modalita creativa/sopravvivenza)
 - Fase 4C: performance tuning (re-mesh selettivo chunk dirty, buffer GPU keyed, unload chunk + reseed luce alla generazione)
 - Fase 4D: build release (opt-level 3 + LTO, exe ~7.7 MB; cargo test --release 16/16; smoke run release OK)
+- Fase 5A: alberi nel world generation (BlockType::Leaves, tronco h+1..h+3, chiome 5x5/3x3, margine 2 border-safe, deterministici)
 
 ## Prossima fase
-- Fasi 0-4 completate; restano item rinviati/opzionali: meshing su thread, schermata opzioni, multi-slot di salvataggio, modalita nel salvataggio, ambient sound; o le feature tracklist non fatte (crafting, furnace, biomi/caverne, fluidi)
+- Fasi 0-4 completate + 5A alberi; restano item rinviati/opzionali: meshing su thread, schermata opzioni, multi-slot di salvataggio, modalita nel salvataggio, ambient sound; o le feature tracklist non fatte (crafting, furnace, biomi/caverne, fluidi)
 
 ## Note tecniche
 - wgpu 22: Surface<'static> via transmute; depth_write_enabled/depth_compare sono valori plain; request_device(descriptor, None)
@@ -32,3 +33,4 @@
 - Block light: array per chunk (0-15); torcia emette 14; refresh dopo modifica = clear cube +-15 + reseed torce entro 28 (15+13); mesher usa world per le facce ai confini
 - Salvataggio: bincode, slot singolo saves/world.rustcraft (gitignored); SaveData.version per migrazioni; chunk flat (blocks/light u8); autosave 30 s + CloseRequested
 - Menu: scena MainMenu/Playing/Paused; avvio sempre dal menu (il mondo si crea/carica dai bottoni); font pixel 5x7 in src/ui.rs (tabella bit, quad per run); la modalita non e' salvata → "Continua" riparte in sopravvivenza; CloseRequested salva solo fuori dal menu
+- Alberi: generati in generate_terrain scandendo le colonne del chunk con margine 2 (la chiome si estende a 2 voxel) cosi' gli alberi radicati nel chunk vicino scrivano anche dentro questo chunk; densita' = simplex con offset su coordinate mondo; tronco Wood h+1..h+3, chiome Leaves 5x5 a h+3..h+4 e 3x3 a h+5; h solo 3..10 per stare in 0..16; le foglie non dropano

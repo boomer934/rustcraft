@@ -18,7 +18,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - **Creativa:** volo, infinito blocchi, nessun danno, inv editing
 
 ## Features principali (tracklist)
-- [ ] Generazione mondo (chunk 16³, biomi, altura, caverne) — altura con noise done, biomi/caverne pending
+- [ ] Generazione mondo (chunk 16³, biomi, altura, caverne) — altura con noise + alberi done (5A), biomi/caverne pending
 - [x] Rendering chunk con meshing greedy (culling facce nascoste)
 - [x] Rendering chunk dinamici (carica in radius; unload chunk lontani done 4C)
 - [x] Giocatore: movimento, gravità, collisioni AABB, camera FPS
@@ -67,6 +67,13 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - [x] Performance tuning (re-mesh selettivo chunk dirty, buffer GPU keyed per chunk, unload chunk lontani) — meshing su thread rinviato (opzionale)
 - [x] Build release + test (opt-level 3 + LTO; exe ~7.7 MB; cargo test --release 16/16; smoke run release 8s OK)
 
+### Fase 5 — Content (post 0-4)
+- [x] Alberi nel world generation (tronco + chiome, densita' noise, border-safe) — 5A
+- [ ] Crafting grid (2x2/3x3) + recipes
+- [ ] Furnace base
+- [ ] Biomi/caverne
+- [ ] Fluidi (acqua/lava, flow simulato)
+
 ## Convenzioni
 - Un task = un commit. Messaggio: `feat:`, `fix:`, `refactor:`, `docs:`.
 - Testing: `cargo test` per unità, `cargo run` per smoke test manuale.
@@ -79,5 +86,5 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - Decisioni su sicurezza/auth/deploy → solo agente principale.
 
 ## Prossimi passi
-1. Fasi 0-4 completate (incluse 4C performance e 4D build release): prossimo task = feature rimaste (crafting grid, furnace, biomi/caverne, fluidi) o item rinviati
+1. Fasi 0-4 completate + 5A alberi: prossimo task = crafting grid (2x2/3x3) + recipes, furnace, biomi/caverne, fluidi o item rinviati
 2. Opzionale/rinviato: meshing su thread, schermata opzioni, multi-slot di salvataggio, modalita nel salvataggio (ora "Continua" riparte in sopravvivenza), ambient sound
