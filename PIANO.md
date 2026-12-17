@@ -72,7 +72,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - [x] Crafting grid (2x2/3x3) + recipes — 5B (logica recipe) + 5C (UI: E 2x2, banco 3x3, slot mouse, output)
 - [x] Furnace base — 5E (stato per posizione, 3 ricette, UI pannello, save v2)
 - [x] Biomi/caverne — 5D (desert/prateria + caverne noise 3D)
-- [ ] Fluidi (acqua/lava, flow simulato)
+- [x] Fluidi (acqua/lava, flow simulato) — 5F (caverne allagate in generazione, flow a passo fisso, nuoto; danno lava/secchi rinviati)
 
 ## Convenzioni
 - Un task = un commit. Messaggio: `feat:`, `fix:`, `refactor:`, `docs:`.
@@ -86,5 +86,6 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - Decisioni su sicurezza/auth/deploy → solo agente principale.
 
 ## Prossimi passi
-1. Fasi 0-4 completate + 5A alberi + 5B/5C crafting + 5D biomi/caverne + 5E furnace base: prossimo task = fluidi (acqua/lava, flow simulato), ultimo item aperto della Fase 5
+1. Fasi 0-5 completate (5A alberi, 5B/5C crafting, 5D biomi/caverne, 5E furnace, 5F fluidi): nessuna task obbligatoria aperta; prossimi task = elementi opzionali/rinviati qui sotto
 2. Opzionale/rinviato: meshing su thread, schermata opzioni, multi-slot di salvataggio, modalita nel salvataggio (ora "Continua" riparte in sopravvivenza), ambient sound
+3. Rinvii 5F: danno da lava (la salute esiste ma non viene consumata), secchi (serve ferro, non presente), emissione luce dalla lava generata

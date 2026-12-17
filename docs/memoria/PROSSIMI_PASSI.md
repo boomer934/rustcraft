@@ -18,7 +18,7 @@
 - [x] Crafting grid (2x2/3x3) + recipes — 5B (logica shaped) + 5C (UI slot/output)
 - [x] Furnace base — 5E (3 ricette: sabbia->vetro, legno->carbone, carne->cotta; fuel legno 8s/tavole 2s/carbone 12s; UI pannello right-click)
 - [x] Biomi/caverne — 5D (desert/prateria + caverne noise 3D)
-- [ ] Fluidi (acqua/lava, flow simulato)
+- [x] Fluidi (acqua/lava, flow simulato) — 5F (caverne allagate, flow a passo fisso, nuoto; danno lava/secchi/luce lava rinviati)
 
 ## Blocker
 - Nessuno
