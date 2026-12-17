@@ -8,7 +8,7 @@
 - [x] Suoni (step, break/place, cibo, versi mob) — ambient pending
 
 ## Fase 4 - Polish
-- [ ] Menu completo (main/pausa/opzioni/selezione mondo/creazione)
+- [x] Menu completo (main/pausa/selezione mondo/creazione) — opzioni e multi-slot rinviati
 - [x] Salvataggio/caricamento mondo (bincode per chunk, autosave 30 s, load all'avvio)
 - [ ] Performance: meshing su thread, chunk cache, unload distance
 - [ ] Build release + test

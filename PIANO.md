@@ -30,7 +30,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - [x] Cicli giorno/notte + luce (sky light + block light) — giorno/notte, sky light e block light/torce (BFS) done
 - [ ] Fluidi (acqua lava, flow simulato) — fase 2
 - [ ] Salvataggio/caricamento mondo (per chunk, su disco)
-- [ ] Menu: main menu, pausa, opzioni, selezione mondo, creazione mondo
+- [x] Menu: main menu, pausa, selezione mondo, creazione mondo — menu/pausa/bottoni + modalita done; opzioni e multi-slot rinviati
 - [x] Suoni (step, block break/place, cibo, versi mob) — sintesi PCM rodio; ambient pending
 - [ ] Multiplayer locale (LAN) — fase 3 (opzionale)
 
@@ -62,7 +62,7 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - [x] Sound (sintesi PCM: passi, rotture, posizionamento, cibo, versi mob)
 
 ### Fase 4 — Polish e release
-- [ ] Menu completo (main/pausa/opzioni/mondi)
+- [x] Menu completo (main/pausa/opzioni/mondi) — main/pausa/creazione/continua done (4B); opzioni e multi-slot rinviati
 - [x] Salvataggio mondo robusto (bincode: autosave 30 s, save su chiusura, load all'avvio, version check)
 - [ ] Performance tuning (meshing thread, chunk cache)
 - [ ] Build release + test
@@ -79,5 +79,6 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - Decisioni su sicurezza/auth/deploy → solo agente principale.
 
 ## Prossimi passi
-1. Fase 4A completata (salvataggio/caricamento): prossimo task menu completo (main/pausa/opzioni/mondi)
-2. Poi Fase 4: performance tuning (meshing su thread, chunk unload, cleanup selettivo buffer), build release
+1. Fase 4B completata (menu main/pausa + modalita): prossimo task performance tuning (meshing su thread, chunk unload, cleanup selettivo buffer)
+2. Poi Fase 4: build release + test
+3. Opzionale/rinviato: schermata opzioni, multi-slot di salvataggio, modalita nel salvataggio (ora "Continua" riparte in sopravvivenza)

@@ -19,9 +19,10 @@ Scopo: clone di Minecraft in Rust (winit + wgpu) con modalita creativa/sopravviv
 - Mesher world-aware: `mesh_chunk(chunk, world, cx, cz)` usa neighbor in coordinate globali; le facce ai confini chunk e a y=15 erano prima bucate (fix in 3G)
 - Block light: array per chunk 0-15; la torcia emette 14; BFS scende di 1 per step e non attraversa blocchi opachi
 - Refresh luce dopo modifica: clear cube +-15 + reseed torce entro Chebyshev 28 (15 raggio clear + 13 portata luce)
-- Salvataggio: bincode, slot singolo `saves/world.rustcraft` (gitignored); autosave ogni 30 s + al CloseRequested; campo `version` per future migrazioni
+- Salvataggio: bincode, slot singolo `saves/world.rustcraft` (gitignored); autosave ogni 30 s + al CloseRequested (solo fuori dal menu); campo `version` per future migrazioni
 - Audio: sintesi PCM pura (noise/tone/sweep), nessun asset; rodio 0.23 con API nuova (DeviceSinkBuilder/MixerDeviceSink/Player); muto graceful se nessun device
 - Collisioni (player e world.is_solid) usano `is_opaque`: aria e torcia non sono solide
+- Menu: scena MainMenu/Playing/Paused; avvio sempre dal menu (il mondo si crea/carica dai bottoni); font pixel 5x7 in src/ui.rs (quad per run di bit); la modalita non e' salvata ("Continua" riparte in sopravvivenza)
 
 ## Trappole note
 - wgpu 22: Surface<'static> via transmute; depth_write_enabled/depth_compare sono valori plain; request_device(descriptor, None)
