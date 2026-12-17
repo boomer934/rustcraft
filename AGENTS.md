@@ -23,10 +23,11 @@ Scopo: clone di Minecraft in Rust (winit + wgpu) con modalita creativa/sopravviv
 - Audio: sintesi PCM pura (noise/tone/sweep), nessun asset; rodio 0.23 con API nuova (DeviceSinkBuilder/MixerDeviceSink/Player); muto graceful se nessun device
 - Collisioni (player e world.is_solid) usano `is_opaque`: aria e torcia non sono solide
 - Menu: scena MainMenu/Playing/Paused; avvio sempre dal menu (il mondo si crea/carica dai bottoni); font pixel 5x7 in src/ui.rs (quad per run di bit); la modalita non e' salvata ("Continua" riparte in sopravvivenza)
+- Chunk dinamici: si generano fino a Chebyshev 2 dal player, si scaricano oltre 4 (`unload_far`, histeresi); alla generazione di chunk nuovi si risemina tutta la block light (`reseed_all_torches`: azzera i chunk + ri-propaga le torce) perche' la luce attraversi i confini
 
 ## Trappole note
 - wgpu 22: Surface<'static> via transmute; depth_write_enabled/depth_compare sono valori plain; request_device(descriptor, None)
 - winit 0.30: PhysicalKey::Code(KeyCode::...); MouseWheel delta LineDelta(f32,f32); niente cursor grab API -> set_cursor_visible(false) + delta posizione
 - HUD: shader hud_vs_main/hud_fs_main in NDC diretto, depth compare Always senza write, cull_mode None
-- remesh_all() dopo ogni modifica al mondo: lento ma corretto (pulizia selettiva buffer = fase 4C)
+- Buffer mesh GPU keyed da (cx,cz) in `Renderer::chunk_meshes`; una modifica al mondo marca dirty la regione 3x3 (`mark_dirty_around`) e ri-mesha solo quelle (`remesh_dirty`); i chunk generati/caricati nascono dirty
 - rodio 0.23 SamplesBuffer::new richiede NonZero<u16> (canali) e NonZero<u32> (sample rate)

@@ -10,7 +10,7 @@
 ## Fase 4 - Polish
 - [x] Menu completo (main/pausa/selezione mondo/creazione) — opzioni e multi-slot rinviati
 - [x] Salvataggio/caricamento mondo (bincode per chunk, autosave 30 s, load all'avvio)
-- [ ] Performance: meshing su thread, chunk cache, unload distance
+- [x] Performance: re-mesh selettivo chunk dirty, buffer GPU keyed, unload distance (4C) — meshing su thread rinviato (opzionale)
 - [ ] Build release + test
 
 ## Blocker
