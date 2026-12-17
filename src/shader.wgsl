@@ -2,6 +2,7 @@
 
 struct CameraUniform {
     vp_matrix: mat4x4<f32>,
+    sunlight: f32,
 };
 
 @group(0) @binding(0) var<uniform> camera: CameraUniform;
@@ -26,7 +27,8 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    return vec4<f32>(input.color, 1.0);
+    // Il mondo riceve la luce del sole (ciclo giorno/notte); l'HUD usa hud_fs_main
+    return vec4<f32>(input.color * camera.sunlight, 1.0);
 }
 
 // HUD: vertici gia in NDC (screen space), nessuna camera matrix

@@ -53,7 +53,11 @@ struct App {
     last_mouse: Option<(f32, f32)>,
     last_time: std::time::Instant,
     keys_pressed: std::collections::HashSet<PhysicalKey>,
+    world_time: f32,
 }
+
+// Ciclo giorno/notte: durata un giorno completo in secondi
+const DAY_LENGTH: f32 = 600.0;
 
 impl App {
     fn new() -> Self {
@@ -71,6 +75,7 @@ impl App {
             last_mouse: None,
             last_time: std::time::Instant::now(),
             keys_pressed: std::collections::HashSet::new(),
+            world_time: 0.0,
         }
     }
 
@@ -166,6 +171,9 @@ impl App {
         let now = std::time::Instant::now();
         let dt = now.duration_since(self.last_time).as_secs_f32();
         self.last_time = now;
+
+        // Ciclo giorno/notte
+        self.world_time += dt;
 
         // Morto: congela il player, R per respawn
         if self.survival.dead {
@@ -283,13 +291,23 @@ impl ApplicationHandler for App {
                 }
 
                 if let (Some(renderer), Some(depth_view), Some(window)) = (&mut self.renderer, &self.depth_view, &self.window) {
+                    // Ciclo giorno/notte: t=0 mezzogiorno, t=0.5 mezzanotte
+                    let t = (self.world_time / DAY_LENGTH) % 1.0;
+                    let b = 0.5 * (1.0 + (t * std::f32::consts::TAU).cos()); // 0..1
+                    // Cielo: interpolazione notte -> giorno
+                    let sky = [
+                        0.02 + (0.5 - 0.02) * b,
+                        0.03 + (0.8 - 0.03) * b,
+                        0.10 + (1.0 - 0.10) * b,
+                    ];
+                    // Luce sul mondo: di notte non va completamente nero
+                    let sunlight = 0.25 + 0.75 * b;
 
-                    // Aggiorna camera matrix
                     let size = window.inner_size();
                     let vp = self.camera.vp_matrix(size.width, size.height);
-                    renderer.update_camera(vp);
+                    renderer.update_camera(vp, sunlight);
 
-                    renderer.render(self.depth_texture.as_ref().unwrap(), depth_view);
+                    renderer.render(self.depth_texture.as_ref().unwrap(), depth_view, sky);
                 }
             }
             WindowEvent::Resized(size) => {

@@ -15,6 +15,9 @@ struct GpuVertex {
 #[derive(Copy, Clone, Pod, Zeroable)]
 struct CameraUniform {
     vp_matrix: [[f32; 4]; 4],
+    sunlight: f32,
+    // padding a 16 byte (allineamento WGSL del struct: 64 + 4 -> 80)
+    _pad: [f32; 3],
 }
 
 pub struct Renderer {
@@ -107,7 +110,8 @@ impl Renderer {
             label: Some("camera_bind_group_layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                // Il uniform camera e' letto anche dal fragment shader (sunlight)
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -362,14 +366,17 @@ impl Renderer {
         })
     }
 
-    pub fn update_camera(&self, vp_matrix: glam::Mat4) {
+    pub fn update_camera(&self, vp_matrix: glam::Mat4, sunlight: f32) {
         let camera_uniform = CameraUniform {
             vp_matrix: vp_matrix.to_cols_array_2d(),
+            sunlight,
+            _pad: [0.0; 3],
         };
         self.queue.write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&[camera_uniform]));
     }
 
-    pub fn render(&mut self, _depth_texture: &wgpu::Texture, depth_view: &wgpu::TextureView) {
+    // sky_color: colore del cielo (ciclo giorno/notte) usato come clear color
+    pub fn render(&mut self, _depth_texture: &wgpu::Texture, depth_view: &wgpu::TextureView, sky_color: [f32; 3]) {
         let output = self.surface.get_current_texture().unwrap();
         let view = output
             .texture
@@ -389,9 +396,9 @@ impl Renderer {
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.5,
-                            g: 0.8,
-                            b: 1.0,
+                            r: sky_color[0] as f64,
+                            g: sky_color[1] as f64,
+                            b: sky_color[2] as f64,
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
