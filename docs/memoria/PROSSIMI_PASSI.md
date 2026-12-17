@@ -1,11 +1,12 @@
 # Prossimi Passi
 
-## Lista
-1. [ ] Creare Cargo.toml con dipendenze
-2. [ ] Creare src/main.rs skeleton compilante
-3. [ ] Verificare `cargo check`
-4. [ ] Primo commit + push su GitHub
-5. [ ] Iniziare Fase 1: chunk storage + meshing base
+## Fase 1 - Core gameplay loop
+- [ ] Chunk voxel storage (16x16x16)
+- [ ] Meshing chunk (greedy meshing base)
+- [ ] Camera FPS + movimento + collisioni AABB
+- [ ] Generazione terreno flat/hilly con noise
+- [ ] Render mondo completo
+- [ ] Chunk dynamique load/unload in radius
 
 ## Blocker
 - Nessuno
