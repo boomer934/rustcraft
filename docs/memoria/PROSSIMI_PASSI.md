@@ -1,12 +1,17 @@
 # Prossimi Passi
 
-## Fase 1 - Core gameplay loop
-- [ ] Chunk voxel storage (16x16x16)
-- [ ] Meshing chunk (greedy meshing base)
-- [ ] Camera FPS + movimento + collisioni AABB
-- [ ] Generazione terreno flat/hilly con noise
-- [ ] Render mondo completo
-- [ ] Chunk dynamique load/unload in radius
+## Fase 3 - Sopravvivenza
+- [ ] Vita/fame/danno/morte/respawn (health bar HUD)
+- [ ] Ciclo giorno/notte (sky color + luce)
+- [ ] Illuminazione (sky light + block light propagation)
+- [ ] Mobs base (spawn, AI semplice, drop)
+- [ ] Suoni (step, break/place, ambient)
+
+## Fase 4 - Polish
+- [ ] Menu completo (main/pausa/opzioni/selezione mondo/creazione)
+- [ ] Salvataggio/caricamento mondo (bincode per chunk)
+- [ ] Performance: meshing su thread, chunk cache, unload distance
+- [ ] Build release + test
 
 ## Blocker
 - Nessuno

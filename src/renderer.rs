@@ -28,6 +28,11 @@ pub struct Renderer {
     pub vertex_buffers: Vec<wgpu::Buffer>,
     pub index_buffers: Vec<wgpu::Buffer>,
     pub index_counts: Vec<u32>,
+    // HUD (hotbar): pipeline senza camera uniform, senza depth
+    pub hud_pipeline: wgpu::RenderPipeline,
+    pub hud_vertex_buffer: Option<wgpu::Buffer>,
+    pub hud_index_buffer: Option<wgpu::Buffer>,
+    pub hud_index_count: u32,
 }
 
 impl Renderer {
@@ -90,13 +95,6 @@ impl Renderer {
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
         });
 
-        let render_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("render_pipeline_layout"),
-                bind_group_layouts: &[],
-                push_constant_ranges: &[],
-            });
-
         // Uniform buffer per camera matrix
         let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("camera_buffer"),
@@ -126,6 +124,60 @@ impl Renderer {
                 binding: 0,
                 resource: camera_buffer.as_entire_binding(),
             }],
+        });
+
+        // Pipeline HUD: stesso vertex layout (position+color), nessuna uniform camera,
+        // nessun depth test, culling disabilitato (quadranti in screen space)
+        let hud_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("hud_pipeline"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: "hud_vs_main",
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<GpuVertex>() as wgpu::BufferAddress,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &[
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x3,
+                            offset: 0,
+                            shader_location: 0,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x3,
+                            offset: 12,
+                            shader_location: 1,
+                        },
+                    ],
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: "hud_fs_main",
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                // HUD sempre sopra: test Always, nessuna scrittura in depth
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Always,
+                stencil: wgpu::StencilState::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
         });
 
         let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -195,6 +247,10 @@ impl Renderer {
             vertex_buffers: Vec::new(),
             index_buffers: Vec::new(),
             index_counts: Vec::new(),
+            hud_pipeline,
+            hud_vertex_buffer: None,
+            hud_index_buffer: None,
+            hud_index_count: 0,
         }
     }
 
@@ -250,6 +306,45 @@ impl Renderer {
         self.index_counts.clear();
     }
 
+    // Upload del mesh HUD (quadranti in NDC, sostituisce i buffer precedenti)
+    pub fn upload_hud(&mut self, mesh: &Mesh) {
+        if mesh.vertices.is_empty() {
+            self.hud_vertex_buffer = None;
+            self.hud_index_buffer = None;
+            self.hud_index_count = 0;
+            return;
+        }
+
+        let gpu_vertices: Vec<GpuVertex> = mesh
+            .vertices
+            .iter()
+            .map(|v| GpuVertex {
+                position: v.position,
+                color: v.color,
+            })
+            .collect();
+
+        self.hud_vertex_buffer = Some(
+            self.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("hud_vertex_buffer"),
+                    contents: bytemuck::cast_slice(&gpu_vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+        );
+
+        self.hud_index_buffer = Some(
+            self.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("hud_index_buffer"),
+                    contents: bytemuck::cast_slice(&mesh.indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                }),
+        );
+
+        self.hud_index_count = mesh.indices.len() as u32;
+    }
+
     pub fn create_depth_texture(&self) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("depth_texture"),
@@ -274,7 +369,7 @@ impl Renderer {
         self.queue.write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&[camera_uniform]));
     }
 
-    pub fn render(&mut self, depth_texture: &wgpu::Texture, depth_view: &wgpu::TextureView) {
+    pub fn render(&mut self, _depth_texture: &wgpu::Texture, depth_view: &wgpu::TextureView) {
         let output = self.surface.get_current_texture().unwrap();
         let view = output
             .texture
@@ -321,6 +416,14 @@ impl Renderer {
                 rpass.set_vertex_buffer(0, self.vertex_buffers[i].slice(..));
                 rpass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                 rpass.draw_indexed(0..self.index_counts[i], 0, 0..1);
+            }
+
+            // HUD (hotbar) sopra al mondo, senza depth test
+            if let (Some(vb), Some(ib)) = (&self.hud_vertex_buffer, &self.hud_index_buffer) {
+                rpass.set_pipeline(&self.hud_pipeline);
+                rpass.set_vertex_buffer(0, vb.slice(..));
+                rpass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                rpass.draw_indexed(0..self.hud_index_count, 0, 0..1);
             }
         }
 

@@ -18,12 +18,12 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - **Creativa:** volo, infinito blocchi, nessun danno, inv editing
 
 ## Features principali (tracklist)
-- [ ] Generazione mondo (chunk 16³, biomi, altura, caverne)
-- [ ] Rendering chunk con meshing greedy (culling facce nascoste)
-- [ ] Rendering chunk dinamici (carica/scarica in radius)
-- [ ] Giocatore: movimento, gravità, collisioni AABB, camera FPS
-- [ ] Blocca/distruggi/posiziona con raycast
-- [ ] Inventario/hotbar + selezione slot
+- [ ] Generazione mondo (chunk 16³, biomi, altura, caverne) — flat done, hilly/noise pending
+- [x] Rendering chunk con meshing greedy (culling facce nascoste)
+- [x] Rendering chunk dinamici (carica in radius; unload pending)
+- [x] Giocatore: movimento, gravità, collisioni AABB, camera FPS
+- [x] Blocca/distruggi/posiziona con raycast
+- [x] Inventario/hotbar + selezione slot
 - [ ] Crafting grid (2x2/3x3) + recipes
 - [ ] Furnace (cottura/fusione, fuel)
 - [ ] Mobs base (spawn, AI semplice, drop)
@@ -38,20 +38,20 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 ### Fase 0 — Setup (questa sessione)
 - [x] Repo git + GitHub remote
 - [x] Piano scritto
-- [ ] `Cargo.toml` + skeleton progetto compilante
-- [ ] Finestra vuota (winit+wgpu clear screen)
-- [ ] Commit iniziale + push
+- [x] `Cargo.toml` + skeleton progetto compilante
+- [x] Finestra vuota (winit+wgpu clear screen)
+- [x] Commit iniziale + push
 
 ### Fase 1 — Core gameplay loop
-- [ ] Chunk + voxel storage
-- [ ] Meshing chunk (greedy meshing base)
-- [ ] Camera FPS + movimento + collisioni
-- [ ] Generazione terreno flat/hilly con noise
-- [ ] Render mondo completo
+- [x] Chunk + voxel storage
+- [x] Meshing chunk (greedy meshing base)
+- [x] Camera FPS + movimento + collisioni
+- [x] Generazione terreno flat (hilly con noise: pending)
+- [x] Render mondo completo
 
 ### Fase 2 — Interazione e inventory
-- [ ] Raycast block break/place
-- [ ] Hotbar + inventario
+- [x] Raycast block break/place
+- [x] Hotbar + inventario
 - [ ] Crafting base
 - [ ] Furnace base
 
@@ -79,5 +79,5 @@ Copia funzionante di Minecraft (classe "Minecraft-like") in **Rust**, con ottime
 - Decisioni su sicurezza/auth/deploy → solo agente principale.
 
 ## Prossimi passi
-1. Completare Fase 0 (setup skeleton compilante + push)
-2. Avviare Fase 1 (chunk + meshing + render)
+1. Fase 3: sopravvivenza (vita/fame/danno/morte/respawn, ciclo giorno/notte, luce, mobs, suoni)
+2. Poi Fase 4: menu, salvataggio mondo, performance, release

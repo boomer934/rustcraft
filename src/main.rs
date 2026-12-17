@@ -8,9 +8,11 @@ mod renderer;
 mod camera;
 mod player;
 mod raycast;
+mod inventory;
 
 use chunk::{BlockType, CHUNK_SIZE};
-use mesher::mesh_chunk;
+use mesher::{block_color, mesh_chunk, Mesh, Vertex};
+use inventory::Inventory;
 use world::World;
 use renderer::Renderer;
 use camera::Camera;
@@ -18,7 +20,7 @@ use player::Player;
 use raycast::raycast_voxel;
 use winit::{
     application::ApplicationHandler,
-    event::WindowEvent,
+    event::{MouseScrollDelta, WindowEvent},
     event_loop::EventLoop,
     keyboard::{KeyCode, PhysicalKey},
     window::Window,
@@ -42,12 +44,14 @@ struct App {
     world: World,
     camera: Camera,
     player: Player,
+    inventory: Inventory,
     depth_texture: Option<wgpu::Texture>,
     depth_view: Option<wgpu::TextureView>,
     mouse_captured: bool,
     last_mouse: Option<(f32, f32)>,
     last_time: std::time::Instant,
     keys_pressed: std::collections::HashSet<PhysicalKey>,
+    hud_dirty: bool,
 }
 
 impl App {
@@ -58,12 +62,14 @@ impl App {
             world: World::new(),
             camera: Camera::new(),
             player: Player::new(),
+            inventory: Inventory::new(),
             depth_texture: None,
             depth_view: None,
             mouse_captured: false,
             last_mouse: None,
             last_time: std::time::Instant::now(),
             keys_pressed: std::collections::HashSet::new(),
+            hud_dirty: true,
         }
     }
 
@@ -86,6 +92,52 @@ impl App {
                 renderer.upload_mesh(&mesh);
             }
         }
+    }
+
+    // Mesh HUD: hotbar in basso al centro, quadranti in NDC (px -> NDC: x=2*px/w-1, y=1-2*py/h)
+    fn build_hud_mesh(&self, w: u32, h: u32) -> Mesh {
+        const SLOT: f32 = 48.0;
+        const GAP: f32 = 8.0;
+        const MARGIN: f32 = 24.0;
+        const INSET: f32 = 6.0;
+
+        let total_w = inventory::HOTBAR_SIZE as f32 * SLOT + (inventory::HOTBAR_SIZE as f32 - 1.0) * GAP;
+        let x0 = (w as f32 - total_w) / 2.0;
+        let y0 = h as f32 - MARGIN - SLOT;
+
+        let mut vertices: Vec<Vertex> = Vec::new();
+        let mut indices: Vec<u32> = Vec::new();
+        let mut n = 0u32;
+
+        // Aggiunge un quadrilatero in pixel screen space, convertito in NDC
+        let mut push_quad = |x: f32, y: f32, qw: f32, qh: f32, color: [f32; 3]| {
+            let corners = [
+                [x, y],
+                [x + qw, y],
+                [x + qw, y + qh],
+                [x, y + qh],
+            ];
+            for [cx, cy] in corners {
+                vertices.push(Vertex {
+                    position: [2.0 * cx / w as f32 - 1.0, 1.0 - 2.0 * cy / h as f32, 0.0],
+                    color,
+                });
+            }
+            indices.extend_from_slice(&[n, n + 1, n + 2, n, n + 2, n + 3]);
+            n += 4;
+        };
+
+        for i in 0..inventory::HOTBAR_SIZE {
+            let x = x0 + i as f32 * (SLOT + GAP);
+            let selected = i == self.inventory.selected;
+            // Sfondo slot: bianco se selezionato, grigio scuro altrimenti
+            let bg = if selected { [1.0, 1.0, 1.0] } else { [0.15, 0.15, 0.15] };
+            push_quad(x, y0, SLOT, SLOT, bg);
+            // Colore del blocco dentro lo slot
+            push_quad(x + INSET, y0 + INSET, SLOT - 2.0 * INSET, SLOT - 2.0 * INSET, block_color(self.inventory.slots[i]));
+        }
+
+        Mesh { vertices, indices }
     }
 
     fn update(&mut self) {
@@ -170,7 +222,21 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => {
                 self.update();
 
+                // HUD: rebuild solo quando dirty (cambio slot o resize).
+                // Costruisci il mesh prima (borrow immutabile), poi uploada (borrow mutabile)
+                if self.hud_dirty {
+                    let hud = self.window.as_ref().map(|window| {
+                        let size = window.inner_size();
+                        self.build_hud_mesh(size.width, size.height)
+                    });
+                    if let (Some(renderer), Some(hud)) = (&mut self.renderer, hud) {
+                        renderer.upload_hud(&hud);
+                    }
+                    self.hud_dirty = false;
+                }
+
                 if let (Some(renderer), Some(depth_view), Some(window)) = (&mut self.renderer, &self.depth_view, &self.window) {
+
                     // Aggiorna camera matrix
                     let size = window.inner_size();
                     let vp = self.camera.vp_matrix(size.width, size.height);
@@ -186,12 +252,42 @@ impl ApplicationHandler for App {
                 }
                 // La posizione del cursore salta al resize: resetta il riferimento
                 self.last_mouse = None;
+                // HUD dipende dalle dimensioni della finestra
+                self.hud_dirty = true;
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == winit::event::ElementState::Pressed {
                     self.keys_pressed.insert(event.physical_key);
+                    // Digit1..Digit9: seleziona slot hotbar
+                    let slot = match event.physical_key {
+                        PhysicalKey::Code(KeyCode::Digit1) => Some(0),
+                        PhysicalKey::Code(KeyCode::Digit2) => Some(1),
+                        PhysicalKey::Code(KeyCode::Digit3) => Some(2),
+                        PhysicalKey::Code(KeyCode::Digit4) => Some(3),
+                        PhysicalKey::Code(KeyCode::Digit5) => Some(4),
+                        PhysicalKey::Code(KeyCode::Digit6) => Some(5),
+                        PhysicalKey::Code(KeyCode::Digit7) => Some(6),
+                        PhysicalKey::Code(KeyCode::Digit8) => Some(7),
+                        PhysicalKey::Code(KeyCode::Digit9) => Some(8),
+                        _ => None,
+                    };
+                    if let Some(idx) = slot {
+                        self.inventory.select(idx);
+                        self.hud_dirty = true;
+                    }
                 } else {
                     self.keys_pressed.remove(&event.physical_key);
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                // Rotellina: scorri gli slot dell'hotbar
+                if let MouseScrollDelta::LineDelta(_, y) = delta {
+                    if y > 0.0 {
+                        self.inventory.prev();
+                    } else if y < 0.0 {
+                        self.inventory.next();
+                    }
+                    self.hud_dirty = true;
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
@@ -206,8 +302,9 @@ impl ApplicationHandler for App {
                             }
                             self.remesh_all();
                         }
-                        // Destro: posiziona erba sulla faccia colpita (voxel adiacente)
+                        // Destro: posiziona il blocco selezionato sull'hotbar
                         (winit::event::MouseButton::Right, Some(hit)) => {
+                            let block = self.inventory.selected_block();
                             let n = hit.normal;
                             let px = hit.world_pos.0 + n.x as i32;
                             let py = hit.world_pos.1 + n.y as i32;
@@ -218,7 +315,7 @@ impl ApplicationHandler for App {
                                 if let Some(chunk) = self.world.get_mut(cx, cz) {
                                     let lx = px.rem_euclid(CHUNK_SIZE as i32) as usize;
                                     let lz = pz.rem_euclid(CHUNK_SIZE as i32) as usize;
-                                    chunk.set(lx, py as usize, lz, BlockType::Grass);
+                                    chunk.set(lx, py as usize, lz, block);
                                 }
                                 self.remesh_all();
                             }

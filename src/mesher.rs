@@ -15,7 +15,7 @@ pub struct Mesh {
 }
 
 // Colori base per block type (placeholder, texture pack in fase 2)
-fn block_color(block: BlockType) -> [f32; 3] {
+pub fn block_color(block: BlockType) -> [f32; 3] {
     match block {
         BlockType::Air => [0.0, 0.0, 0.0],
         BlockType::Stone => [0.5, 0.5, 0.5],
