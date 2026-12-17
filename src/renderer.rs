@@ -1,6 +1,6 @@
 // Renderer wgpu per chunk mesh (wgpu 22 API)
 
-use crate::mesher::{Mesh, Vertex};
+use crate::mesher::Mesh;
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 

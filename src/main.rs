@@ -9,10 +9,12 @@ mod camera;
 mod player;
 mod raycast;
 mod inventory;
+mod survival;
 
 use chunk::{BlockType, CHUNK_SIZE};
 use mesher::{block_color, mesh_chunk, Mesh, Vertex};
 use inventory::Inventory;
+use survival::Survival;
 use world::World;
 use renderer::Renderer;
 use camera::Camera;
@@ -27,10 +29,9 @@ use winit::{
 };
 use winit::window::WindowAttributes;
 use pollster::block_on;
-use std::f32::consts::PI;
 
 fn main() {
-    println!("RustCraft v0.1.0 - Fase 2: camera FPS");
+    println!("RustCraft v0.1.0 - Fase 3: sopravvivenza");
 
     let event_loop = EventLoop::new().unwrap();
     let mut app = App::new();
@@ -45,13 +46,13 @@ struct App {
     camera: Camera,
     player: Player,
     inventory: Inventory,
+    survival: Survival,
     depth_texture: Option<wgpu::Texture>,
     depth_view: Option<wgpu::TextureView>,
     mouse_captured: bool,
     last_mouse: Option<(f32, f32)>,
     last_time: std::time::Instant,
     keys_pressed: std::collections::HashSet<PhysicalKey>,
-    hud_dirty: bool,
 }
 
 impl App {
@@ -63,13 +64,13 @@ impl App {
             camera: Camera::new(),
             player: Player::new(),
             inventory: Inventory::new(),
+            survival: Survival::new(),
             depth_texture: None,
             depth_view: None,
             mouse_captured: false,
             last_mouse: None,
             last_time: std::time::Instant::now(),
             keys_pressed: std::collections::HashSet::new(),
-            hud_dirty: true,
         }
     }
 
@@ -137,6 +138,27 @@ impl App {
             push_quad(x + INSET, y0 + INSET, SLOT - 2.0 * INSET, SLOT - 2.0 * INSET, block_color(self.inventory.slots[i]));
         }
 
+        // Vita (cuori rossi, 10 icone da 2 HP ciascuna) sopra la hotbar a sinistra
+        const ICON: f32 = 16.0;
+        const STEP: f32 = 20.0;
+        let bar_y = y0 - ICON - 6.0;
+        let hearts = ((self.survival.health / 2.0).ceil() as usize).min(10);
+        for i in 0..10 {
+            let filled = i < hearts;
+            let color = if filled { [0.9, 0.15, 0.15] } else { [0.25, 0.25, 0.25] };
+            push_quad(16.0 + i as f32 * STEP, bar_y, ICON, ICON, color);
+        }
+
+        // Fame (10 icone arancioni) sopra la hotbar a destra, allineata a destra
+        let hunger_total = 10.0 * STEP;
+        let hx0 = w as f32 - 16.0 - hunger_total;
+        let hunger = ((self.survival.hunger / 2.0).ceil() as usize).min(10);
+        for i in 0..10 {
+            let filled = i < hunger;
+            let color = if filled { [0.9, 0.6, 0.1] } else { [0.25, 0.25, 0.25] };
+            push_quad(hx0 + i as f32 * STEP, bar_y, ICON, ICON, color);
+        }
+
         Mesh { vertices, indices }
     }
 
@@ -145,21 +167,37 @@ impl App {
         let dt = now.duration_since(self.last_time).as_secs_f32();
         self.last_time = now;
 
+        // Morto: congela il player, R per respawn
+        if self.survival.dead {
+            if self.keys_pressed.contains(&PhysicalKey::Code(KeyCode::KeyR)) {
+                self.survival.respawn();
+                self.player.position = glam::Vec3::new(8.0, 5.0, 8.0);
+                self.player.velocity = glam::Vec3::ZERO;
+            }
+            self.camera.position = self.player.position + glam::Vec3::Y * 1.6;
+            return;
+        }
+
         // Input tastiera (winit 0.30: PhysicalKey::Code(KeyCode::...))
+        let mut moving = false;
         if self.keys_pressed.contains(&PhysicalKey::Code(KeyCode::KeyW)) {
+            moving = true;
             self.player.velocity.x += self.camera.direction().normalize().x * 5.0 * dt;
             self.player.velocity.z += self.camera.direction().normalize().z * 5.0 * dt;
         }
         if self.keys_pressed.contains(&PhysicalKey::Code(KeyCode::KeyS)) {
+            moving = true;
             self.player.velocity.x -= self.camera.direction().normalize().x * 5.0 * dt;
             self.player.velocity.z -= self.camera.direction().normalize().z * 5.0 * dt;
         }
         if self.keys_pressed.contains(&PhysicalKey::Code(KeyCode::KeyA)) {
+            moving = true;
             let left = self.camera.direction().cross(glam::Vec3::Y).normalize();
             self.player.velocity.x += left.x * 5.0 * dt;
             self.player.velocity.z += left.z * 5.0 * dt;
         }
         if self.keys_pressed.contains(&PhysicalKey::Code(KeyCode::KeyD)) {
+            moving = true;
             let right = self.camera.direction().cross(glam::Vec3::Y).normalize();
             self.player.velocity.x -= right.x * 5.0 * dt;
             self.player.velocity.z -= right.z * 5.0 * dt;
@@ -168,8 +206,20 @@ impl App {
             self.player.jump();
         }
 
-        // Aggiorna player (fisica)
-        self.player.update(&self.world, dt);
+        // Sopravvivenza: fame, starvation, regen
+        self.survival.update(dt, moving);
+
+        // Aggiorna player (fisica) + danno da caduta
+        if let Some(impact_vy) = self.player.update(&self.world, dt) {
+            if impact_vy < -12.0 {
+                self.survival.damage(-impact_vy - 12.0);
+            }
+        }
+
+        // Danno da vuoto (caduta sotto il mondo)
+        if self.player.position.y < -10.0 {
+            self.survival.damage(1000.0);
+        }
 
         // Camera segue player
         self.camera.position = self.player.position + glam::Vec3::Y * 1.6;
@@ -222,17 +272,14 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => {
                 self.update();
 
-                // HUD: rebuild solo quando dirty (cambio slot o resize).
+                // HUD rebuild ogni frame (vita/fame cambiano continuamente); mesh piccola.
                 // Costruisci il mesh prima (borrow immutabile), poi uploada (borrow mutabile)
-                if self.hud_dirty {
-                    let hud = self.window.as_ref().map(|window| {
-                        let size = window.inner_size();
-                        self.build_hud_mesh(size.width, size.height)
-                    });
-                    if let (Some(renderer), Some(hud)) = (&mut self.renderer, hud) {
-                        renderer.upload_hud(&hud);
-                    }
-                    self.hud_dirty = false;
+                let hud = self.window.as_ref().map(|window| {
+                    let size = window.inner_size();
+                    self.build_hud_mesh(size.width, size.height)
+                });
+                if let (Some(renderer), Some(hud)) = (&mut self.renderer, hud) {
+                    renderer.upload_hud(&hud);
                 }
 
                 if let (Some(renderer), Some(depth_view), Some(window)) = (&mut self.renderer, &self.depth_view, &self.window) {
@@ -252,8 +299,6 @@ impl ApplicationHandler for App {
                 }
                 // La posizione del cursore salta al resize: resetta il riferimento
                 self.last_mouse = None;
-                // HUD dipende dalle dimensioni della finestra
-                self.hud_dirty = true;
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == winit::event::ElementState::Pressed {
@@ -273,7 +318,6 @@ impl ApplicationHandler for App {
                     };
                     if let Some(idx) = slot {
                         self.inventory.select(idx);
-                        self.hud_dirty = true;
                     }
                 } else {
                     self.keys_pressed.remove(&event.physical_key);
@@ -287,7 +331,6 @@ impl ApplicationHandler for App {
                     } else if y < 0.0 {
                         self.inventory.next();
                     }
-                    self.hud_dirty = true;
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {

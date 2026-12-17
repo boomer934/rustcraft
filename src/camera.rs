@@ -1,6 +1,6 @@
 // Camera FPS: posizione, yaw/pitch, matrice VP
 
-use glam::{Vec3, Mat4, Vec2};
+use glam::{Vec3, Mat4};
 
 pub struct Camera {
     pub position: Vec3,

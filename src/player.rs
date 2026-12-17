@@ -19,14 +19,16 @@ impl Player {
         }
     }
 
-    pub fn update(&mut self, world: &World, dt: f32) {
-        // Gravità
+    // Ritorna la velocita di impatto (negativa) se si atterra su un blocco, altrimenti None
+    pub fn update(&mut self, world: &World, dt: f32) -> Option<f32> {
+        // Gravita
         self.velocity.y -= 9.81 * dt;
 
         // Applica velocità
         let new_pos = self.position + self.velocity * dt;
 
         // Collisione semplice: verifica se la nuova posizione è dentro un blocco solido
+        let mut impact: Option<f32> = None;
         if !self.collides(world, new_pos) {
             self.position = new_pos;
         } else {
@@ -34,6 +36,7 @@ impl Player {
             self.velocity.x = 0.0;
             self.velocity.z = 0.0;
             if self.velocity.y < 0.0 {
+                impact = Some(self.velocity.y);
                 self.on_ground = true;
                 self.velocity.y = 0.0;
             }
@@ -46,6 +49,8 @@ impl Player {
         } else {
             self.on_ground = false;
         }
+
+        impact
     }
 
     fn collides(&self, world: &World, pos: Vec3) -> bool {
