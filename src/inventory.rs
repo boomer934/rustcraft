@@ -39,7 +39,7 @@ impl Item {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ItemStack {
     pub item: Item,
     pub count: u32,

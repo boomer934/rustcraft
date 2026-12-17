@@ -1,5 +1,5 @@
 // RustCraft - Minecraft-like in Rust
-// Fase 5A: content (alberi nel world generation: tronco + chiome, border-safe)
+// Fase 5C: content (alberi nel mondo + crafting UI: griglia 2x2/3x3, recipe, slot col mouse)
 
 mod chunk;
 mod mesher;
@@ -19,7 +19,8 @@ mod crafting;
 
 use chunk::{BlockType, CHUNK_SIZE};
 use mesher::{block_color, mesh_chunk, Mesh, Vertex};
-use inventory::{Inventory, Item};
+use inventory::{Inventory, Item, ItemStack, MAX_STACK};
+use crafting::match_recipe;
 use survival::{Survival, MAX_HUNGER};
 use world::{ChunkPos, World};
 use renderer::Renderer;
@@ -40,7 +41,7 @@ use winit::window::WindowAttributes;
 use pollster::block_on;
 
 fn main() {
-    println!("RustCraft v0.1.0 - Fase 5A: content (alberi nel mondo)");
+    println!("RustCraft v0.1.0 - Fase 5C: content (alberi + crafting UI)");
 
     let event_loop = EventLoop::new().unwrap();
     let mut app = App::new();
@@ -61,6 +62,96 @@ enum Scene {
 enum Mode {
     Survival,
     Creative,
+}
+
+// Stato della UI di crafting: griglia (2x2 con E, 3x3 col banco da lavoro)
+// + stack "in mano" che segue il cursore. La griglia e' row-major: si usano
+// solo le prime size*size celle.
+struct CraftingUi {
+    open: bool,
+    size: usize, // 2 o 3
+    grid: [Option<ItemStack>; 9],
+    held: Option<ItemStack>,
+}
+
+impl CraftingUi {
+    fn new() -> Self {
+        Self {
+            open: false,
+            size: 2,
+            grid: [None; 9],
+            held: None,
+        }
+    }
+
+    fn open_with(&mut self, size: usize) {
+        self.open = true;
+        self.size = size;
+        self.grid = [None; 9];
+        self.held = None;
+    }
+}
+
+// Layout del pannello di crafting in pixel (condiviso da disegno e click)
+struct CraftLayout {
+    panel: [f32; 4],
+    grid_slots: Vec<([f32; 4], usize)>, // rect + indice cella (row-major)
+    output: [f32; 4],
+}
+
+const CRAFT_SLOT: f32 = 44.0;
+const CRAFT_GAP: f32 = 6.0;
+const CRAFT_PAD: f32 = 14.0;
+const CRAFT_ARROW: f32 = 36.0;
+const CRAFT_TITLE_H: f32 = 24.0;
+
+fn crafting_layout(w: f32, h: f32, size: usize) -> CraftLayout {
+    let grid_w = size as f32 * CRAFT_SLOT + (size as f32 - 1.0) * CRAFT_GAP;
+    let pw = CRAFT_PAD + grid_w + CRAFT_ARROW + CRAFT_SLOT + CRAFT_PAD;
+    let ph = CRAFT_PAD + CRAFT_TITLE_H + grid_w + CRAFT_PAD;
+    let px = (w - pw) / 2.0;
+    let py = (h - ph) / 2.0 - 20.0; // leggermente sopra il centro (hotbar in basso)
+    let gx = px + CRAFT_PAD;
+    let gy = py + CRAFT_PAD + CRAFT_TITLE_H;
+    let mut grid_slots = Vec::new();
+    for y in 0..size {
+        for x in 0..size {
+            grid_slots.push((
+                [
+                    gx + x as f32 * (CRAFT_SLOT + CRAFT_GAP),
+                    gy + y as f32 * (CRAFT_SLOT + CRAFT_GAP),
+                    CRAFT_SLOT,
+                    CRAFT_SLOT,
+                ],
+                y * size + x,
+            ));
+        }
+    }
+    let output = [
+        px + CRAFT_PAD + grid_w + CRAFT_ARROW,
+        gy + (grid_w - CRAFT_SLOT) / 2.0,
+        CRAFT_SLOT,
+        CRAFT_SLOT,
+    ];
+    CraftLayout {
+        panel: [px, py, pw, ph],
+        grid_slots,
+        output,
+    }
+}
+
+// Rettangoli degli slot dell'hotbar in pixel (condivisi da HUD e click crafting)
+fn hotbar_slot_rects(w: f32, h: f32) -> Vec<[f32; 4]> {
+    const SLOT: f32 = 48.0;
+    const GAP: f32 = 8.0;
+    const MARGIN: f32 = 24.0;
+    let total_w =
+        inventory::HOTBAR_SIZE as f32 * SLOT + (inventory::HOTBAR_SIZE as f32 - 1.0) * GAP;
+    let x0 = (w - total_w) / 2.0;
+    let y0 = h - MARGIN - SLOT;
+    (0..inventory::HOTBAR_SIZE)
+        .map(|i| [x0 + i as f32 * (SLOT + GAP), y0, SLOT, SLOT])
+        .collect()
 }
 
 struct App {
@@ -86,6 +177,7 @@ struct App {
     save_timer: f32,
     scene: Scene,
     mode: Mode,
+    crafting: CraftingUi,
     // Ultima posizione del puntatore in pixel screen (per i bottoni del menu)
     mouse_px: (f32, f32),
 }
@@ -118,6 +210,7 @@ impl App {
             save_timer: 0.0,
             scene: Scene::MainMenu,
             mode: Mode::Survival,
+            crafting: CraftingUi::new(),
             mouse_px: (0.0, 0.0),
         }
     }
@@ -227,6 +320,7 @@ impl App {
         self.save_timer = 0.0;
         self.mobs.clear();
         self.drops.clear();
+        self.crafting = CraftingUi::new();
         self.scene = Scene::Playing;
         self.set_cursor(false);
         self.remesh_dirty();
@@ -239,6 +333,7 @@ impl App {
         }
         self.mode = Mode::Survival;
         self.player.fly = false;
+        self.crafting = CraftingUi::new();
         self.remesh_dirty();
         self.scene = Scene::Playing;
         self.set_cursor(false);
@@ -265,6 +360,141 @@ impl App {
                 vertices: Vec::new(),
                 indices: Vec::new(),
             });
+        }
+    }
+
+    // Apre la griglia di crafting (size 2 = player con E, 3 = banco da lavoro)
+    fn open_crafting(&mut self, size: usize) {
+        self.crafting.open_with(size);
+        self.set_cursor(true);
+    }
+
+    // Chiude la griglia: gli item in grid e in mano tornano nell'inventario
+    fn close_crafting(&mut self) {
+        let size = self.crafting.size;
+        // Copia gli item prima di restituendoli (evita borrow simultaneo)
+        let items: Vec<(Item, u32)> = self
+            .crafting
+            .grid
+            .iter()
+            .take(size * size)
+            .filter_map(|s| s.as_ref())
+            .map(|s| (s.item, s.count))
+            .chain(self.crafting.held.as_ref().map(|h| (h.item, h.count)))
+            .collect();
+        self.crafting.grid = [None; 9];
+        self.crafting.held = None;
+        self.crafting.open = false;
+        for (item, count) in items {
+            self.give_item(item, count);
+        }
+        self.set_cursor(false);
+    }
+
+    // Aggiunge all'inventario; se e' pieno, dropa l'item ai piedi del player
+    fn give_item(&mut self, item: Item, count: u32) {
+        if !self.inventory.add(item, count) {
+            self.drops.push(Drop::new(item, self.player.position + glam::Vec3::Y));
+        }
+    }
+
+    // Merge/scambio tra lo stack in mano e uno slot (griglia o hotbar).
+    // Left: prendi/metti tutto o scambia; right: 1 item alla volta.
+    fn slot_merge(held: &mut Option<ItemStack>, target: &mut Option<ItemStack>, right: bool) {
+        // Mano vuota + slot occupato: prendi tutto lo stack
+        if held.is_none() {
+            if let Some(t) = target.take() {
+                *held = Some(t);
+            }
+            return;
+        }
+        let same = target
+            .as_ref()
+            .map_or(false, |t| t.item == held.as_ref().unwrap().item);
+        if same {
+            // Stesso item: mescola fino al cap (left: quanto sta, right: 1)
+            let cap = (MAX_STACK - target.as_ref().unwrap().count).min(if right {
+                1
+            } else {
+                u32::MAX
+            });
+            let take = cap.min(held.as_ref().unwrap().count);
+            target.as_mut().unwrap().count += take;
+            held.as_mut().unwrap().count -= take;
+            if held.as_mut().unwrap().count == 0 {
+                *held = None;
+            }
+        } else if target.is_some() {
+            // Item diversi: scambio
+            std::mem::swap(held, target);
+        } else if right {
+            // Slot vuoto + right: posa 1 item
+            let item = held.as_ref().unwrap().item;
+            target.replace(ItemStack { item, count: 1 });
+            held.as_mut().unwrap().count -= 1;
+            if held.as_mut().unwrap().count == 0 {
+                *held = None;
+            }
+        } else {
+            // Slot vuoto + left: posa tutto lo stack
+            *target = held.take();
+        }
+    }
+
+    // Click sinistro/destro sulla UI di crafting: slot output, griglia, hotbar
+    fn crafting_click(&mut self, right: bool) {
+        let Some(window) = &self.window else {
+            return;
+        };
+        let size = window.inner_size();
+        let wf = size.width as f32;
+        let hf = size.height as f32;
+        let (mx, my) = self.mouse_px;
+        let layout = crafting_layout(wf, hf, self.crafting.size);
+
+        // Slot di output: prendi il risultato (consuma gli ingredienti)
+        if ui::point_in(mx, my, layout.output) {
+            self.take_craft_output();
+            return;
+        }
+        // Slot della griglia
+        for (r, idx) in &layout.grid_slots {
+            if ui::point_in(mx, my, *r) {
+                Self::slot_merge(&mut self.crafting.held, &mut self.crafting.grid[*idx], right);
+                return;
+            }
+        }
+        // Slot dell'hotbar
+        for (i, r) in hotbar_slot_rects(wf, hf).into_iter().enumerate() {
+            if ui::point_in(mx, my, r) {
+                Self::slot_merge(&mut self.crafting.held, &mut self.inventory.slots[i], right);
+                return;
+            }
+        }
+    }
+
+    // Prende il risultato della recipe: lo aggiunge all'inventario e consuma
+    // 1 unita da ogni cella della griglia (se l'inventario e' pieno, niente)
+    fn take_craft_output(&mut self) {
+        let size = self.crafting.size;
+        let cells: Vec<Option<Item>> = self
+            .crafting
+            .grid
+            .iter()
+            .take(size * size)
+            .map(|s| s.as_ref().map(|st| st.item))
+            .collect();
+        if let Some((item, count)) = match_recipe(&cells, size) {
+            if self.inventory.add(item, count) {
+                for cell in self.crafting.grid.iter_mut().take(size * size) {
+                    if let Some(s) = cell {
+                        s.count -= 1;
+                        if s.count == 0 {
+                            *cell = None;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -400,47 +630,31 @@ impl App {
 
     // Mesh HUD: hotbar in basso al centro, quadranti in NDC (px -> NDC: x=2*px/w-1, y=1-2*py/h)
     fn build_hud_mesh(&self, w: u32, h: u32) -> Mesh {
-        const SLOT: f32 = 48.0;
-        const GAP: f32 = 8.0;
-        const MARGIN: f32 = 24.0;
         const INSET: f32 = 6.0;
-
-        let total_w = inventory::HOTBAR_SIZE as f32 * SLOT + (inventory::HOTBAR_SIZE as f32 - 1.0) * GAP;
-        let x0 = (w as f32 - total_w) / 2.0;
-        let y0 = h as f32 - MARGIN - SLOT;
+        let wf = w as f32;
+        let hf = h as f32;
 
         let mut vertices: Vec<Vertex> = Vec::new();
         let mut indices: Vec<u32> = Vec::new();
-        let mut n = 0u32;
 
-        // Aggiunge un quadrilatero in pixel screen space, convertito in NDC
-        let mut push_quad = |x: f32, y: f32, qw: f32, qh: f32, color: [f32; 3]| {
-            let corners = [
-                [x, y],
-                [x + qw, y],
-                [x + qw, y + qh],
-                [x, y + qh],
-            ];
-            for [cx, cy] in corners {
-                vertices.push(Vertex {
-                    position: [2.0 * cx / w as f32 - 1.0, 1.0 - 2.0 * cy / h as f32, 0.0],
-                    color,
-                });
-            }
-            indices.extend_from_slice(&[n, n + 1, n + 2, n, n + 2, n + 3]);
-            n += 4;
-        };
-
-        for i in 0..inventory::HOTBAR_SIZE {
-            let x = x0 + i as f32 * (SLOT + GAP);
+        // Hotbar: sfondo slot (bianco se selezionato) + colore dell'item
+        for (i, r) in hotbar_slot_rects(wf, hf).into_iter().enumerate() {
             let selected = i == self.inventory.selected;
-            // Sfondo slot: bianco se selezionato, grigio scuro altrimenti
             let bg = if selected { [1.0, 1.0, 1.0] } else { [0.15, 0.15, 0.15] };
-            push_quad(x, y0, SLOT, SLOT, bg);
-            // Colore dell'item dentro lo slot (solo se lo slot e' occupato)
+            ui::push_quad(&mut vertices, &mut indices, w, h, r[0], r[1], r[2], r[3], bg);
             if let Some(stack) = &self.inventory.slots[i] {
                 let color = item_color(stack.item);
-                push_quad(x + INSET, y0 + INSET, SLOT - 2.0 * INSET, SLOT - 2.0 * INSET, color);
+                ui::push_quad(
+                    &mut vertices,
+                    &mut indices,
+                    w,
+                    h,
+                    r[0] + INSET,
+                    r[1] + INSET,
+                    r[2] - 2.0 * INSET,
+                    r[3] - 2.0 * INSET,
+                    color,
+                );
             }
         }
 
@@ -448,26 +662,134 @@ impl App {
         if self.mode == Mode::Survival {
             const ICON: f32 = 16.0;
             const STEP: f32 = 20.0;
-            let bar_y = y0 - ICON - 6.0;
+            let bar_y = hf - 24.0 - 48.0 - ICON - 6.0;
             let hearts = ((self.survival.health / 2.0).ceil() as usize).min(10);
             for i in 0..10 {
                 let filled = i < hearts;
                 let color = if filled { [0.9, 0.15, 0.15] } else { [0.25, 0.25, 0.25] };
-                push_quad(16.0 + i as f32 * STEP, bar_y, ICON, ICON, color);
+                ui::push_quad(
+                    &mut vertices,
+                    &mut indices,
+                    w,
+                    h,
+                    16.0 + i as f32 * STEP,
+                    bar_y,
+                    ICON,
+                    ICON,
+                    color,
+                );
             }
 
             // Fame (10 icone arancioni) sopra la hotbar a destra, allineata a destra
             let hunger_total = 10.0 * STEP;
-            let hx0 = w as f32 - 16.0 - hunger_total;
+            let hx0 = wf - 16.0 - hunger_total;
             let hunger = ((self.survival.hunger / 2.0).ceil() as usize).min(10);
             for i in 0..10 {
                 let filled = i < hunger;
                 let color = if filled { [0.9, 0.6, 0.1] } else { [0.25, 0.25, 0.25] };
-                push_quad(hx0 + i as f32 * STEP, bar_y, ICON, ICON, color);
+                ui::push_quad(
+                    &mut vertices,
+                    &mut indices,
+                    w,
+                    h,
+                    hx0 + i as f32 * STEP,
+                    bar_y,
+                    ICON,
+                    ICON,
+                    color,
+                );
             }
         }
 
+        // Pannello di crafting aperto (E o banco da lavoro)
+        if self.crafting.open {
+            self.push_crafting_mesh(&mut vertices, &mut indices, w, h);
+        }
+
         Mesh { vertices, indices }
+    }
+
+    // Disegno del pannello crafting: sfondo, titolo, griglia, freccia, output,
+    // stack in mano al cursore, conteggi degli stack
+    fn push_crafting_mesh(&self, vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>, w: u32, h: u32) {
+        let size = self.crafting.size;
+        let layout = crafting_layout(w as f32, h as f32, size);
+
+        // Pannello di sfondo + titolo
+        ui::push_quad(
+            vertices, indices, w, h,
+            layout.panel[0], layout.panel[1], layout.panel[2], layout.panel[3],
+            [0.10, 0.10, 0.10],
+        );
+        ui::push_text(
+            vertices, indices, w, h,
+            "CRAFTING",
+            layout.panel[0] + CRAFT_PAD,
+            layout.panel[1] + 7.0,
+            2.0,
+            [0.9, 0.9, 0.9],
+        );
+
+        // Slot della griglia + item dentro
+        for (r, idx) in &layout.grid_slots {
+            ui::push_quad(vertices, indices, w, h, r[0], r[1], r[2], r[3], [0.30, 0.30, 0.30]);
+            if let Some(s) = &self.crafting.grid[*idx] {
+                ui::push_quad(
+                    vertices, indices, w, h,
+                    r[0] + 5.0, r[1] + 5.0, r[2] - 10.0, r[3] - 10.0,
+                    item_color(s.item),
+                );
+                if s.count > 1 {
+                    let txt = s.count.to_string();
+                    let tw = ui::text_width(&txt, 1.5);
+                    ui::push_text(
+                        vertices, indices, w, h,
+                        &txt,
+                        r[0] + r[2] - tw - 3.0,
+                        r[1] + r[3] - 12.0,
+                        1.5,
+                        [1.0, 1.0, 1.0],
+                    );
+                }
+            }
+        }
+
+        // Freccia griglia -> output (asta + testa a 3 barre)
+        let grid_right = layout.panel[0] + CRAFT_PAD
+            + (size as f32 * CRAFT_SLOT + (size as f32 - 1.0) * CRAFT_GAP);
+        let arrow_cy = layout.output[1] + CRAFT_SLOT / 2.0;
+        ui::push_quad(vertices, indices, w, h, grid_right + 2.0, arrow_cy - 3.0, CRAFT_ARROW - 18.0, 6.0, [0.8, 0.8, 0.8]);
+        ui::push_quad(vertices, indices, w, h, grid_right + CRAFT_ARROW - 14.0, arrow_cy - 7.0, 4.0, 14.0, [0.8, 0.8, 0.8]);
+        ui::push_quad(vertices, indices, w, h, grid_right + CRAFT_ARROW - 10.0, arrow_cy - 5.0, 4.0, 10.0, [0.8, 0.8, 0.8]);
+        ui::push_quad(vertices, indices, w, h, grid_right + CRAFT_ARROW - 6.0, arrow_cy - 3.0, 4.0, 6.0, [0.8, 0.8, 0.8]);
+
+        // Slot di output + risultato della recipe
+        ui::push_quad(vertices, indices, w, h, layout.output[0], layout.output[1], layout.output[2], layout.output[3], [0.30, 0.30, 0.30]);
+        let cells: Vec<Option<Item>> = self
+            .crafting
+            .grid
+            .iter()
+            .take(size * size)
+            .map(|s| s.as_ref().map(|st| st.item))
+            .collect();
+        if let Some((item, count)) = match_recipe(&cells, size) {
+            let o = layout.output;
+            ui::push_quad(vertices, indices, w, h, o[0] + 5.0, o[1] + 5.0, o[2] - 10.0, o[3] - 10.0, item_color(item));
+            if count > 1 {
+                let txt = count.to_string();
+                let tw = ui::text_width(&txt, 1.5);
+                ui::push_text(vertices, indices, w, h, &txt, o[0] + o[2] - tw - 3.0, o[1] + o[3] - 12.0, 1.5, [1.0, 1.0, 1.0]);
+            }
+        }
+
+        // Suggerimento di chiusura in fondo al pannello
+        ui::push_text(vertices, indices, w, h, "E: CHIUDI", layout.panel[0] + CRAFT_PAD, layout.panel[1] + layout.panel[3] - 14.0, 1.5, [0.6, 0.6, 0.6]);
+
+        // Stack in mano: segue il cursore
+        if let Some(hs) = &self.crafting.held {
+            let (mx, my) = self.mouse_px;
+            ui::push_quad(vertices, indices, w, h, mx - 8.0, my - 8.0, 16.0, 16.0, item_color(hs.item));
+        }
     }
 
     fn update(&mut self) {
@@ -502,7 +824,9 @@ impl App {
         }
 
         // Input tastiera (winit 0.30: PhysicalKey::Code(KeyCode::...))
+        // Con la griglia di crafting aperta il player non si muove (niente WASD/volo/salto)
         let mut moving = false;
+        if !self.crafting.open {
         if self.keys_pressed.contains(&PhysicalKey::Code(KeyCode::KeyW)) {
             moving = true;
             self.player.velocity.x += self.camera.direction().normalize().x * 5.0 * dt;
@@ -544,6 +868,7 @@ impl App {
                 self.player.jump();
             }
         }
+        } // fine del guard "griglia di crafting chiusa"
 
         // Sopravvivenza: fame, starvation, regen (Creativa: nessun consumo)
         if self.mode == Mode::Survival {
@@ -799,12 +1124,28 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == winit::event::ElementState::Pressed {
                     self.keys_pressed.insert(event.physical_key);
-                    // Esc: pausa/riprendi il gioco (nel menu non fa nulla)
+                    // Esc: chiude la griglia di crafting, altrimenti pausa/riprendi
                     if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
                         match self.scene {
-                            Scene::Playing => self.pause(),
+                            Scene::Playing => {
+                                if self.crafting.open {
+                                    self.close_crafting();
+                                } else {
+                                    self.pause();
+                                }
+                            }
                             Scene::Paused => self.resume(),
                             Scene::MainMenu => {}
+                        }
+                    }
+                    // E: apre/chiude la griglia di crafting 2x2 (del player)
+                    if event.physical_key == PhysicalKey::Code(KeyCode::KeyE)
+                        && self.scene == Scene::Playing
+                    {
+                        if self.crafting.open {
+                            self.close_crafting();
+                        } else {
+                            self.open_crafting(2);
                         }
                     }
                     // Digit1..Digit9: seleziona slot hotbar
@@ -839,6 +1180,15 @@ impl ApplicationHandler for App {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 if state == winit::event::ElementState::Pressed && self.scene == Scene::Playing {
+                    // Griglia di crafting aperta: i click gestiscono gli slot della UI,
+                    // nessuna interazione col mondo
+                    if self.crafting.open {
+                        match button {
+                            winit::event::MouseButton::Left => self.crafting_click(false),
+                            winit::event::MouseButton::Right => self.crafting_click(true),
+                            _ => {}
+                        }
+                    } else {
                     // Raycast dalla camera: blocco + mob (vince il piu vicino)
                     let origin = self.camera.position;
                     let dir = self.camera.direction();
@@ -907,8 +1257,21 @@ impl ApplicationHandler for App {
                                 self.remesh_dirty();
                             }
                         }
-                        // Destro: mangia il cibo selezionato oppure posiziona il blocco
+                        // Destro: banco da lavoro -> griglia 3x3; altrimenti cibo o blocco
                         winit::event::MouseButton::Right => {
+                            // Click sul banco da lavoro: apre la griglia 3x3
+                            let mut on_table = false;
+                            if let Some(hit) = &block_hit {
+                                if let Some(chunk) =
+                                    self.world.get(hit.chunk_pos.0, hit.chunk_pos.1)
+                                {
+                                    on_table = chunk.get(hit.local.0, hit.local.1, hit.local.2)
+                                        == BlockType::CraftingTable;
+                                }
+                            }
+                            if on_table {
+                                self.open_crafting(3);
+                            } else {
                             // Copia l'item: evita borrow di self.inventory mentre si consuma
                             let selected_item = self.inventory.selected_stack().map(|s| s.item);
                             if let Some(item) = selected_item {
@@ -950,9 +1313,11 @@ impl ApplicationHandler for App {
                                     }
                                 }
                             }
+                            } // fine del guard "non sul banco da lavoro"
                         }
                         _ => {}
                     }
+                    } // fine del guard "griglia di crafting chiusa"
                 } else if state == winit::event::ElementState::Pressed
                     && button == winit::event::MouseButton::Left
                 {
@@ -1078,6 +1443,114 @@ mod tests {
         paused.scene = Scene::Paused;
         let m = paused.build_menu_mesh(800, 600);
         assert!(!m.vertices.is_empty());
+    }
+
+    #[test]
+    fn crafting_open_close_returns_items() {
+        let mut app = App::new();
+        app.inventory.slots = [None; inventory::HOTBAR_SIZE];
+        app.open_crafting(2);
+        assert!(app.crafting.open);
+        assert_eq!(app.crafting.size, 2);
+        app.crafting.grid[0] = Some(ItemStack { item: Item::Wood, count: 3 });
+        app.crafting.held = Some(ItemStack { item: Item::Stick, count: 2 });
+        app.close_crafting();
+        assert!(!app.crafting.open);
+        // Item della griglia e in mano tornano nell'inventario
+        assert!(app
+            .inventory
+            .slots
+            .iter()
+            .any(|s| s.as_ref().map_or(false, |st| st.item == Item::Wood && st.count == 3)));
+        assert!(app
+            .inventory
+            .slots
+            .iter()
+            .any(|s| s.as_ref().map_or(false, |st| st.item == Item::Stick && st.count == 2)));
+    }
+
+    #[test]
+    fn crafting_take_output_consumes_ingredients() {
+        let mut app = App::new();
+        app.inventory.slots = [None; inventory::HOTBAR_SIZE];
+        app.open_crafting(2);
+        // 1 legno -> 4 tavole
+        app.crafting.grid[0] = Some(ItemStack { item: Item::Wood, count: 1 });
+        app.take_craft_output();
+        assert!(app
+            .inventory
+            .slots
+            .iter()
+            .any(|s| s.as_ref().map_or(false, |st| st.item == Item::Planks && st.count == 4)));
+        // Ingrediente consumato
+        assert_eq!(app.crafting.grid[0], None);
+        // Griglia vuota: il secondo click non fa nulla
+        app.take_craft_output();
+    }
+
+    #[test]
+    fn slot_merge_pickup_place_swap_and_stack() {
+        // Mano vuota + slot occupato: prendi tutto
+        let mut held = None;
+        let mut target = Some(ItemStack { item: Item::Wood, count: 5 });
+        App::slot_merge(&mut held, &mut target, false);
+        assert_eq!(held, Some(ItemStack { item: Item::Wood, count: 5 }));
+        assert_eq!(target, None);
+        // Slot vuoto + left: posa tutto lo stack
+        let mut empty = None;
+        App::slot_merge(&mut held, &mut empty, false);
+        assert_eq!(empty, Some(ItemStack { item: Item::Wood, count: 5 }));
+        assert_eq!(held, None);
+        // Right su slot vuoto: posa 1 item
+        let mut held2 = Some(ItemStack { item: Item::Stone, count: 10 });
+        let mut t2 = None;
+        App::slot_merge(&mut held2, &mut t2, true);
+        assert_eq!(t2, Some(ItemStack { item: Item::Stone, count: 1 }));
+        assert_eq!(held2, Some(ItemStack { item: Item::Stone, count: 9 }));
+        // Item diversi: scambio
+        let mut held3 = Some(ItemStack { item: Item::Dirt, count: 1 });
+        let mut t3 = Some(ItemStack { item: Item::Wood, count: 2 });
+        App::slot_merge(&mut held3, &mut t3, false);
+        assert_eq!(held3, Some(ItemStack { item: Item::Wood, count: 2 }));
+        assert_eq!(t3, Some(ItemStack { item: Item::Dirt, count: 1 }));
+        // Stesso item: mescola fino al cap
+        let mut held4 = Some(ItemStack { item: Item::Wood, count: 10 });
+        let mut t4 = Some(ItemStack { item: Item::Wood, count: 60 });
+        App::slot_merge(&mut held4, &mut t4, false);
+        assert_eq!(t4, Some(ItemStack { item: Item::Wood, count: 64 }));
+        assert_eq!(held4, Some(ItemStack { item: Item::Wood, count: 6 }));
+    }
+
+    #[test]
+    fn crafting_layout_fits_panel_and_hotbar_rects() {
+        for size in [2usize, 3] {
+            let layout = crafting_layout(800.0, 600.0, size);
+            assert_eq!(layout.grid_slots.len(), size * size);
+            for (r, _) in &layout.grid_slots {
+                assert!(r[0] >= layout.panel[0]
+                    && r[0] + r[2] <= layout.panel[0] + layout.panel[2]);
+                assert!(r[1] >= layout.panel[1]
+                    && r[1] + r[3] <= layout.panel[1] + layout.panel[3]);
+            }
+            let o = layout.output;
+            assert!(o[0] >= layout.panel[0] && o[0] + o[2] <= layout.panel[0] + layout.panel[2]);
+            assert!(o[1] >= layout.panel[1] && o[1] + o[3] <= layout.panel[1] + layout.panel[3]);
+        }
+        let rects = hotbar_slot_rects(800.0, 600.0);
+        assert_eq!(rects.len(), inventory::HOTBAR_SIZE);
+        assert!(rects.iter().all(|r| r[0] >= 0.0 && r[0] + r[2] <= 800.0));
+    }
+
+    #[test]
+    fn hud_mesh_includes_crafting_panel_when_open() {
+        let mut app = App::new();
+        app.scene = Scene::Playing;
+        app.mode = Mode::Creative;
+        let closed = app.build_hud_mesh(800, 600);
+        app.crafting.open = true;
+        app.crafting.size = 3;
+        let open = app.build_hud_mesh(800, 600);
+        assert!(open.vertices.len() > closed.vertices.len());
     }
 }
 
